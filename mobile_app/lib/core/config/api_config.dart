@@ -12,4 +12,9 @@ class ApiConfig {
   static const String loginUrl = '$baseUrl/user/login';
   static const String googleLoginUrl = '$baseUrl/user/google-login';
   static const String profileUrl = '$baseUrl/user/me';
+
+  // AI Coach endpoints
+  static const String nutritionLogUrl = '$baseUrl/coach/nutrition/log';
+  static const String scheduleGenerateUrl = '$baseUrl/coach/schedule/generate';
+  static const String chatUrl = '$baseUrl/coach/chat';
 }

@@ -1,0 +1,276 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
+import '../core/config/api_config.dart';
+import '../core/services/token_storage.dart';
+import '../features/auth/services/auth_service.dart';
+
+/// Exception thrown when a FastAPI call fails or returns an error status.
+class ApiException implements Exception {
+  final int statusCode;
+  final String message;
+
+  const ApiException(this.statusCode, this.message);
+
+  @override
+  String toString() => message;
+}
+
+/// Response model for `POST /coach/nutrition/log`.
+class NutritionLogResult {
+  final int id;
+  final String itemName;
+  final String itemType;
+  final double quantity;
+  final String unit;
+  final int calories;
+  final DateTime loggedAt;
+
+  const NutritionLogResult({
+    required this.id,
+    required this.itemName,
+    required this.itemType,
+    required this.quantity,
+    required this.unit,
+    required this.calories,
+    required this.loggedAt,
+  });
+
+  factory NutritionLogResult.fromJson(Map<String, dynamic> json) {
+    return NutritionLogResult(
+      id: (json['id'] as num).toInt(),
+      itemName: json['item_name'] as String,
+      itemType: json['item_type'] as String,
+      quantity: (json['quantity'] as num).toDouble(),
+      unit: json['unit'] as String,
+      calories: (json['calories'] as num).toInt(),
+      loggedAt: DateTime.parse(json['logged_at'] as String),
+    );
+  }
+}
+
+/// Exercise item inside `POST /coach/schedule/generate`.
+class ScheduledExercise {
+  final String exerciseName;
+  final int sets;
+  final int reps;
+  final String estimatedDuration;
+
+  const ScheduledExercise({
+    required this.exerciseName,
+    required this.sets,
+    required this.reps,
+    required this.estimatedDuration,
+  });
+
+  factory ScheduledExercise.fromJson(Map<String, dynamic> json) {
+    return ScheduledExercise(
+      exerciseName: (json['exercise_name'] ?? json['name'] ?? 'Exercise') as String,
+      sets: (json['sets'] as num?)?.toInt() ?? 3,
+      reps: (json['reps'] as num?)?.toInt() ?? 10,
+      estimatedDuration:
+          (json['estimated_duration'] ?? json['duration'] ?? '10 mins').toString(),
+    );
+  }
+}
+
+/// Response model for `POST /coach/schedule/generate`.
+class WorkoutScheduleResult {
+  final int id;
+  final String scheduledDate;
+  final String timeSlot;
+  final String intensityLevel;
+  final bool equipmentAvailable;
+  final List<ScheduledExercise> exercises;
+  final bool syncedToCalendar;
+
+  const WorkoutScheduleResult({
+    required this.id,
+    required this.scheduledDate,
+    required this.timeSlot,
+    required this.intensityLevel,
+    required this.equipmentAvailable,
+    required this.exercises,
+    required this.syncedToCalendar,
+  });
+
+  factory WorkoutScheduleResult.fromJson(Map<String, dynamic> json) {
+    final rawExercises = (json['exercises'] as List<dynamic>? ?? []);
+    return WorkoutScheduleResult(
+      id: (json['id'] as num).toInt(),
+      scheduledDate: json['scheduled_date'] as String,
+      timeSlot: json['time_slot'] as String,
+      intensityLevel: json['intensity_level'] as String,
+      equipmentAvailable: json['equipment_available'] as bool,
+      exercises: rawExercises
+          .map((e) => ScheduledExercise.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      syncedToCalendar: json['synced_to_calendar'] as bool? ?? false,
+    );
+  }
+}
+
+/// Central HTTP service communicating with the FastAPI AI Coach backend.
+///
+/// Automatically attaches the authenticated user's JWT from [AuthService]
+/// (falling back to [TokenStorage]) on every request.
+class ApiService {
+  static final ApiService instance = ApiService._();
+  ApiService._();
+
+  static const Duration _timeout = Duration(seconds: 20);
+
+  Future<Map<String, String>> _authHeaders() async {
+    final token = AuthService.instance.token ?? await TokenStorage.getToken();
+    if (token == null || token.isEmpty) {
+      throw const ApiException(401, 'Not authenticated. Please log in again.');
+    }
+    return {
+      'Content-Type': 'application/json',
+      'Authorization': 'Bearer $token',
+    };
+  }
+
+  String _extractErrorMessage(http.Response response, String fallback) {
+    try {
+      final decoded = jsonDecode(response.body);
+      if (decoded is Map<String, dynamic>) {
+        if (decoded['rejection_reason'] is String &&
+            (decoded['rejection_reason'] as String).isNotEmpty) {
+          return decoded['rejection_reason'] as String;
+        }
+        if (decoded['detail'] is String &&
+            (decoded['detail'] as String).isNotEmpty) {
+          return decoded['detail'] as String;
+        }
+        if (decoded['detail'] is List && (decoded['detail'] as List).isNotEmpty) {
+          final first = (decoded['detail'] as List).first;
+          if (first is Map && first['msg'] != null) {
+            return first['msg'].toString();
+          }
+        }
+      }
+    } catch (_) {
+      // Ignore JSON parsing failures on error payloads.
+    }
+    return fallback;
+  }
+
+  /// `POST /coach/nutrition/log`
+  Future<NutritionLogResult> logNutrition({
+    required String item,
+    required double quantity,
+    required String unit,
+    required String itemType,
+  }) async {
+    try {
+      final headers = await _authHeaders();
+      final response = await http
+          .post(
+            Uri.parse(ApiConfig.nutritionLogUrl),
+            headers: headers,
+            body: jsonEncode({
+              'item': item,
+              'quantity': quantity,
+              'unit': unit,
+              'item_type': itemType,
+            }),
+          )
+          .timeout(_timeout);
+
+      if (response.statusCode == 201 || response.statusCode == 200) {
+        return NutritionLogResult.fromJson(
+          jsonDecode(response.body) as Map<String, dynamic>,
+        );
+      }
+
+      throw ApiException(
+        response.statusCode,
+        _extractErrorMessage(response, 'Failed to log nutrition item.'),
+      );
+    } on ApiException {
+      rethrow;
+    } on TimeoutException {
+      throw const ApiException(408, 'Request timed out. Check your connection.');
+    } catch (e) {
+      throw ApiException(500, 'Network error: $e');
+    }
+  }
+
+  /// `POST /coach/schedule/generate`
+  Future<WorkoutScheduleResult> generateSchedule({
+    required String timeSlot,
+    required String intensityLevel,
+    required bool equipment,
+    String? medicalDisability,
+  }) async {
+    try {
+      final headers = await _authHeaders();
+      final payload = <String, dynamic>{
+        'time_slot': timeSlot,
+        'intensity_level': intensityLevel,
+        'equipment': equipment,
+        if (medicalDisability != null && medicalDisability.trim().isNotEmpty)
+          'medical_disability': medicalDisability.trim(),
+      };
+
+      final response = await http
+          .post(
+            Uri.parse(ApiConfig.scheduleGenerateUrl),
+            headers: headers,
+            body: jsonEncode(payload),
+          )
+          .timeout(_timeout);
+
+      if (response.statusCode == 201 || response.statusCode == 200) {
+        return WorkoutScheduleResult.fromJson(
+          jsonDecode(response.body) as Map<String, dynamic>,
+        );
+      }
+
+      throw ApiException(
+        response.statusCode,
+        _extractErrorMessage(response, 'Failed to generate workout schedule.'),
+      );
+    } on ApiException {
+      rethrow;
+    } on TimeoutException {
+      throw const ApiException(408, 'Request timed out. Check your connection.');
+    } catch (e) {
+      throw ApiException(500, 'Network error: $e');
+    }
+  }
+
+  /// `POST /coach/chat`
+  Future<String> sendChatMessage(String message) async {
+    try {
+      final headers = await _authHeaders();
+      final response = await http
+          .post(
+            Uri.parse(ApiConfig.chatUrl),
+            headers: headers,
+            body: jsonEncode({'message': message}),
+          )
+          .timeout(_timeout);
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        return data['reply'] as String? ?? '';
+      }
+
+      throw ApiException(
+        response.statusCode,
+        _extractErrorMessage(response, 'Coach could not respond right now.'),
+      );
+    } on ApiException {
+      rethrow;
+    } on TimeoutException {
+      throw const ApiException(408, 'Request timed out. Check your connection.');
+    } catch (e) {
+      throw ApiException(500, 'Network error: $e');
+    }
+  }
+}
+

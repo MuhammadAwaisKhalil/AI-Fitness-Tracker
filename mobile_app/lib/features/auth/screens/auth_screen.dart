@@ -13,8 +13,7 @@ import '../services/auth_service.dart';
 ///   surface     #131824  |  secondary #76FF03 (green)
 ///
 /// Auth logic is intentionally thin: button presses are delegated to
-/// [AuthService] (a dummy service that simulates FastAPI calls).
-/// When the real FastAPI backend is wired up, only [AuthService] changes.
+/// [AuthService], which communicates directly with the FastAPI backend.
 class AuthScreen extends StatefulWidget {
   const AuthScreen({Key? key}) : super(key: key);
 
@@ -73,22 +72,11 @@ class _AuthScreenState extends State<AuthScreen>
     });
   }
 
-  /// Navigates to [MainShell] after a successful auth result.
-  /// We use pushReplacement so the user cannot "back" into Auth.
+  /// Navigates to [LoginTransitionScreen] after a successful auth result.
+  /// We use pushReplacementNamed so the user cannot "back" into Auth.
   void _onSuccess() {
     if (!mounted) return;
-    Navigator.of(context).pushReplacement(
-      PageRouteBuilder(
-        transitionDuration: const Duration(milliseconds: 500),
-        pageBuilder: (_, animation, __) {
-          // Import MainShell lazily to avoid circular imports
-          return FadeTransition(
-            opacity: animation,
-            child: const _MainShellProxy(),
-          );
-        },
-      ),
-    );
+    Navigator.of(context).pushReplacementNamed('/transition');
   }
 
   // ── Auth Actions ──────────────────────────────────────────────────────────
@@ -329,28 +317,31 @@ class _Logo extends StatelessWidget {
   Widget build(BuildContext context) {
     return Column(
       children: [
-        Container(
-          width: 72,
-          height: 72,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: const LinearGradient(
-              colors: [Color(0xFF00E5FF), Color(0xFF76FF03)],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: const Color(0xFF00E5FF).withOpacity(0.35),
-                blurRadius: 24,
-                spreadRadius: 2,
+        Hero(
+          tag: 'app_brand_logo',
+          child: Container(
+            width: 72,
+            height: 72,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: const LinearGradient(
+                colors: [Color(0xFF00E5FF), Color(0xFF76FF03)],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
               ),
-            ],
-          ),
-          child: const Icon(
-            Icons.fitness_center_rounded,
-            color: Colors.black,
-            size: 36,
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFF00E5FF).withOpacity(0.35),
+                  blurRadius: 24,
+                  spreadRadius: 2,
+                ),
+              ],
+            ),
+            child: const Icon(
+              Icons.fitness_center_rounded,
+              color: Colors.black,
+              size: 36,
+            ),
           ),
         ),
         const SizedBox(height: 12),
@@ -604,33 +595,6 @@ class _ErrorBanner extends StatelessWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-// ──────────────────────────────────────────────────────────────────────────────
-// MainShell Proxy  (avoids circular imports from main.dart ↔ auth_screen.dart)
-// ──────────────────────────────────────────────────────────────────────────────
-
-/// Thin wrapper that re-creates [MainShell] from main.dart without importing it
-/// directly — navigation replaces the route so this is only ever instantiated once.
-class _MainShellProxy extends StatelessWidget {
-  const _MainShellProxy();
-
-  @override
-  Widget build(BuildContext context) {
-    // We use a named route so this proxy is decoupled from the import chain.
-    // main.dart registers '/home' → MainShell.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      Navigator.of(context)
-          .pushNamedAndRemoveUntil('/home', (route) => false);
-    });
-    // Show a brief loading state while the navigation callback fires.
-    return const Scaffold(
-      backgroundColor: Color(0xFF090C12),
-      body: Center(
-        child: CircularProgressIndicator(color: Color(0xFF00E5FF)),
       ),
     );
   }

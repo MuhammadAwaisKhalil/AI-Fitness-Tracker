@@ -1,73 +1,67 @@
 import 'package:flutter/material.dart';
+
 import '../../core/storage/local_database.dart';
+import '../../services/api_service.dart';
 
-class MealItem {
-  final String name;
-  final String category;
-  final int calories;
-  final int protein;
-  final int carbs;
-  final int fats;
-
-  MealItem({
-    required this.name,
-    required this.category,
-    required this.calories,
-    required this.protein,
-    required this.carbs,
-    required this.fats,
-  });
-}
-
-/// Dynamic nutrition tracker calculating daily energy balance and macronutrients.
-/// Automatically integrates calories burned from the pose detection workout engine.
+/// Nutrition tracker screen with separate tabs for Solids (Food) and
+/// Liquids (Drinks), wired to `POST /coach/nutrition/log`.
 class NutritionScreen extends StatefulWidget {
-  const NutritionScreen({Key? key}) : super(key: key);
+  const NutritionScreen({super.key});
 
   @override
   State<NutritionScreen> createState() => _NutritionScreenState();
 }
 
-class _NutritionScreenState extends State<NutritionScreen> {
-  final int _calorieGoal = 2200;
-  final int _proteinGoal = 150;
-  final int _carbsGoal = 220;
-  final int _fatsGoal = 65;
+class _NutritionScreenState extends State<NutritionScreen>
+    with SingleTickerProviderStateMixin {
+  late final TabController _tabController;
 
-  double _burnedCalories = 0.0;
-  bool _isLoading = true;
+  final _foodFormKey = GlobalKey<FormState>();
+  final _drinkFormKey = GlobalKey<FormState>();
 
-  final List<MealItem> _meals = [
-    MealItem(
-      name: 'Oatmeal with Whey & Berries',
-      category: 'Breakfast',
-      calories: 420,
-      protein: 34,
-      carbs: 58,
-      fats: 6,
-    ),
-    MealItem(
-      name: 'Grilled Chicken & Quinoa Bowl',
-      category: 'Lunch',
-      calories: 580,
-      protein: 48,
-      carbs: 62,
-      fats: 12,
-    ),
-    MealItem(
-      name: 'Greek Yogurt & Almonds',
-      category: 'Snack',
-      calories: 220,
-      protein: 20,
-      carbs: 12,
-      fats: 10,
-    ),
+  final _foodItemCtrl = TextEditingController();
+  final _foodQtyCtrl = TextEditingController();
+  String _foodUnit = 'grams';
+
+  final _drinkItemCtrl = TextEditingController();
+  final _drinkQtyCtrl = TextEditingController();
+  String _drinkUnit = 'ml';
+
+  static const List<String> _foodUnits = [
+    'grams',
+    'oz',
+    'servings',
+    'pieces',
+    'cups',
   ];
+  static const List<String> _drinkUnits = [
+    'ml',
+    'liters',
+    'fl oz',
+    'cups',
+    'glasses',
+  ];
+
+  final int _calorieGoal = 2200;
+  double _burnedCalories = 0.0;
+  bool _isSubmitting = false;
+  final List<NutritionLogResult> _loggedEntries = [];
 
   @override
   void initState() {
     super.initState();
+    _tabController = TabController(length: 2, vsync: this);
     _loadBurnedCalories();
+  }
+
+  @override
+  void dispose() {
+    _tabController.dispose();
+    _foodItemCtrl.dispose();
+    _foodQtyCtrl.dispose();
+    _drinkItemCtrl.dispose();
+    _drinkQtyCtrl.dispose();
+    super.dispose();
   }
 
   Future<void> _loadBurnedCalories() async {
@@ -75,524 +69,436 @@ class _NutritionScreenState extends State<NutritionScreen> {
     if (mounted) {
       setState(() {
         _burnedCalories = burned;
-        _isLoading = false;
       });
     }
   }
 
   int get _totalCaloriesConsumed =>
-      _meals.fold(0, (sum, item) => sum + item.calories);
-  int get _totalProteinConsumed =>
-      _meals.fold(0, (sum, item) => sum + item.protein);
-  int get _totalCarbsConsumed =>
-      _meals.fold(0, (sum, item) => sum + item.carbs);
-  int get _totalFatsConsumed => _meals.fold(0, (sum, item) => sum + item.fats);
+      _loggedEntries.fold(0, (sum, entry) => sum + entry.calories);
 
   int get _netCaloriesRemaining =>
-      (_calorieGoal - _totalCaloriesConsumed + _burnedCalories.toInt());
+      _calorieGoal - _totalCaloriesConsumed + _burnedCalories.toInt();
 
-  void _showAddMealDialog() {
-    final nameCtrl = TextEditingController();
-    final calCtrl = TextEditingController();
-    final proCtrl = TextEditingController();
-    final carbCtrl = TextEditingController();
-    final fatCtrl = TextEditingController();
-    String selectedCategory = 'Breakfast';
+  Future<void> _submitEntry({required String itemType}) async {
+    final isFood = itemType == 'food';
+    final formKey = isFood ? _foodFormKey : _drinkFormKey;
+    if (!(formKey.currentState?.validate() ?? false)) return;
 
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: const Color(0xFF1E1E1E),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) => Padding(
-          padding: EdgeInsets.only(
-            bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
-            left: 20,
-            right: 20,
-            top: 20,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Log Nutrition & Meal',
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.white,
-                ),
-              ),
-              const SizedBox(height: 14),
-              TextField(
-                controller: nameCtrl,
-                style: const TextStyle(color: Colors.white),
-                decoration: InputDecoration(
-                  labelText: 'Meal Name',
-                  labelStyle: const TextStyle(color: Colors.white60),
-                  filled: true,
-                  fillColor: Colors.black26,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide.none,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 10),
-              DropdownButtonFormField<String>(
-                value: selectedCategory,
-                dropdownColor: const Color(0xFF2C2C2C),
-                style: const TextStyle(color: Colors.white),
-                decoration: InputDecoration(
-                  labelText: 'Meal Category',
-                  labelStyle: const TextStyle(color: Colors.white60),
-                  filled: true,
-                  fillColor: Colors.black26,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide.none,
-                  ),
-                ),
-                items: ['Breakfast', 'Lunch', 'Dinner', 'Snack']
-                    .map((c) => DropdownMenuItem(value: c, child: Text(c)))
-                    .toList(),
-                onChanged: (val) =>
-                    setSheetState(() => selectedCategory = val!),
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: calCtrl,
-                      keyboardType: TextInputType.number,
-                      style: const TextStyle(color: Colors.white),
-                      decoration: InputDecoration(
-                        labelText: 'Calories',
-                        labelStyle: const TextStyle(color: Colors.white60),
-                        filled: true,
-                        fillColor: Colors.black26,
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: BorderSide.none,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      controller: proCtrl,
-                      keyboardType: TextInputType.number,
-                      style: const TextStyle(color: Colors.white),
-                      decoration: InputDecoration(
-                        labelText: 'Protein (g)',
-                        labelStyle: const TextStyle(color: Colors.white60),
-                        filled: true,
-                        fillColor: Colors.black26,
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: BorderSide.none,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: carbCtrl,
-                      keyboardType: TextInputType.number,
-                      style: const TextStyle(color: Colors.white),
-                      decoration: InputDecoration(
-                        labelText: 'Carbs (g)',
-                        labelStyle: const TextStyle(color: Colors.white60),
-                        filled: true,
-                        fillColor: Colors.black26,
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: BorderSide.none,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      controller: fatCtrl,
-                      keyboardType: TextInputType.number,
-                      style: const TextStyle(color: Colors.white),
-                      decoration: InputDecoration(
-                        labelText: 'Fats (g)',
-                        labelStyle: const TextStyle(color: Colors.white60),
-                        filled: true,
-                        fillColor: Colors.black26,
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: BorderSide.none,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 18),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF00E5FF),
-                    foregroundColor: Colors.black,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                  onPressed: () {
-                    final name = nameCtrl.text.trim();
-                    final cal = int.tryParse(calCtrl.text) ?? 0;
-                    final pro = int.tryParse(proCtrl.text) ?? 0;
-                    final carbs = int.tryParse(carbCtrl.text) ?? 0;
-                    final fat = int.tryParse(fatCtrl.text) ?? 0;
+    FocusScope.of(context).unfocus();
 
-                    if (name.isNotEmpty && cal > 0) {
-                      setState(() {
-                        _meals.add(
-                          MealItem(
-                            name: name,
-                            category: selectedCategory,
-                            calories: cal,
-                            protein: pro,
-                            carbs: carbs,
-                            fats: fat,
-                          ),
-                        );
-                      });
-                      Navigator.pop(ctx);
-                    }
-                  },
-                  child: const Text(
-                    'Add Meal to Log',
-                    style: TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                ),
-              ),
-            ],
+    final itemCtrl = isFood ? _foodItemCtrl : _drinkItemCtrl;
+    final qtyCtrl = isFood ? _foodQtyCtrl : _drinkQtyCtrl;
+    final unit = isFood ? _foodUnit : _drinkUnit;
+
+    final item = itemCtrl.text.trim();
+    final quantity = double.parse(qtyCtrl.text.trim());
+
+    setState(() => _isSubmitting = true);
+
+    try {
+      final result = await ApiService.instance.logNutrition(
+        item: item,
+        quantity: quantity,
+        unit: unit,
+        itemType: itemType,
+      );
+
+      if (!mounted) return;
+      itemCtrl.clear();
+      qtyCtrl.clear();
+      setState(() {
+        _loggedEntries.insert(0, result);
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Logged ${result.itemName} (${result.calories} kcal)',
           ),
         ),
+      );
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      if (e.statusCode == 400) {
+        await _showRejectionDialog(e.message);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.message)),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isSubmitting = false);
+      }
+    }
+  }
+
+  Future<void> _showRejectionDialog(String reason) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    return showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: colorScheme.surface,
+        title: Row(
+          children: [
+            Icon(Icons.warning_amber_rounded, color: colorScheme.error),
+            const SizedBox(width: 8),
+            Text(
+              'Item Rejected',
+              style: theme.textTheme.titleMedium?.copyWith(
+                color: colorScheme.onSurface,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          reason,
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: colorScheme.onSurface,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('OK'),
+          ),
+        ],
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_isLoading) {
-      return const Scaffold(
-        backgroundColor: Colors.black,
-        body: Center(
-          child: CircularProgressIndicator(color: Color(0xFF00E5FF)),
-        ),
-      );
-    }
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final textTheme = theme.textTheme;
 
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
-        backgroundColor: Colors.black,
+        backgroundColor: theme.scaffoldBackgroundColor,
         elevation: 0,
-        title: const Text(
-          'Nutrition & Energy Balance',
-          style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white),
-        ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.add_circle, color: Color(0xFF00E5FF)),
-            onPressed: _showAddMealDialog,
-          ),
-        ],
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(16.0),
-        children: [
-          // 1. HERO ENERGY BALANCE CARD
-          Container(
-            padding: const EdgeInsets.all(18),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [
-                  const Color(0xFF1E1E1E),
-                  const Color(0xFF00E5FF).withOpacity(0.08)
-                ],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: Colors.white12),
-            ),
-            child: Column(
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text(
-                      'Calories Remaining',
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.white70,
-                      ),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF00E5FF).withOpacity(0.15),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: const Text(
-                        'TODAY',
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.bold,
-                          color: Color(0xFF00E5FF),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  '$_netCaloriesRemaining',
-                  style: const TextStyle(
-                    fontSize: 48,
-                    fontWeight: FontWeight.w900,
-                    color: Colors.white,
-                    height: 1.0,
-                  ),
-                ),
-                const Text(
-                  'kcal to reach target',
-                  style: TextStyle(fontSize: 12, color: Colors.white38),
-                ),
-                const SizedBox(height: 20),
-                // Equation row: Goal - Food + Exercise
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                  children: [
-                    _energyEquationItem('Base Goal', '$_calorieGoal', Icons.flag),
-                    const Text('-',
-                        style: TextStyle(color: Colors.white38, fontSize: 18)),
-                    _energyEquationItem(
-                        'Food', '$_totalCaloriesConsumed', Icons.restaurant),
-                    const Text('+',
-                        style: TextStyle(color: Colors.white38, fontSize: 18)),
-                    _energyEquationItem(
-                      'AI Workout',
-                      '${_burnedCalories.toInt()}',
-                      Icons.local_fire_department,
-                      color: const Color(0xFFFF5252),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 20),
-
-          // 2. MACRONUTRIENT BARS
-          const Text(
-            'Macronutrient Distribution',
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.bold,
-              color: Colors.white,
-            ),
-          ),
-          const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: const Color(0xFF1E1E1E),
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: Colors.white10),
-            ),
-            child: Column(
-              children: [
-                _macroProgress(
-                  'Protein',
-                  _totalProteinConsumed,
-                  _proteinGoal,
-                  const Color(0xFF00E5FF),
-                ),
-                const SizedBox(height: 14),
-                _macroProgress(
-                  'Carbohydrates',
-                  _totalCarbsConsumed,
-                  _carbsGoal,
-                  const Color(0xFF76FF03),
-                ),
-                const SizedBox(height: 14),
-                _macroProgress(
-                  'Dietary Fats',
-                  _totalFatsConsumed,
-                  _fatsGoal,
-                  const Color(0xFFFFAB00),
-                ),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 24),
-
-          // 3. MEALS LIST
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text(
-                'Meals Logged Today',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.white,
-                ),
-              ),
-              TextButton.icon(
-                onPressed: _showAddMealDialog,
-                icon: const Icon(Icons.add, size: 16, color: Color(0xFF00E5FF)),
-                label: const Text(
-                  'Log Meal',
-                  style: TextStyle(color: Color(0xFF00E5FF), fontSize: 13),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-
-          ..._meals.map((meal) => _mealCard(meal)).toList(),
-        ],
-      ),
-    );
-  }
-
-  Widget _energyEquationItem(String label, String value, IconData icon,
-      {Color? color}) {
-    return Column(
-      children: [
-        Icon(icon, size: 18, color: color ?? Colors.white60),
-        const SizedBox(height: 4),
-        Text(
-          value,
-          style: TextStyle(
-            fontSize: 16,
+        title: Text(
+          'Nutrition Tracker',
+          style: textTheme.titleLarge?.copyWith(
             fontWeight: FontWeight.bold,
-            color: color ?? Colors.white,
+            color: colorScheme.onSurface,
           ),
         ),
-        Text(
-          label,
-          style: const TextStyle(fontSize: 10, color: Colors.white38),
-        ),
-      ],
-    );
-  }
-
-  Widget _macroProgress(String name, int current, int target, Color color) {
-    final double ratio = (current / target).clamp(0.0, 1.0);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(
-              name,
-              style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: Colors.white70,
-              ),
+        bottom: TabBar(
+          controller: _tabController,
+          indicatorColor: colorScheme.primary,
+          labelColor: colorScheme.primary,
+          unselectedLabelColor: colorScheme.onSurface.withOpacity(0.6),
+          tabs: const [
+            Tab(
+              icon: Icon(Icons.restaurant_rounded),
+              text: 'Solids (Food)',
             ),
-            Text(
-              '$current / ${target}g',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.bold,
-                color: color,
-              ),
+            Tab(
+              icon: Icon(Icons.local_drink_rounded),
+              text: 'Liquids (Drinks)',
             ),
           ],
         ),
-        const SizedBox(height: 6),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(6),
-          child: LinearProgressIndicator(
-            value: ratio,
-            backgroundColor: Colors.white12,
-            valueColor: AlwaysStoppedAnimation<Color>(color),
-            minHeight: 8,
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _mealCard(MealItem meal) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: const Color(0xFF1E1E1E),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.white10),
       ),
-      child: Row(
+      body: Column(
         children: [
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: Colors.black38,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: const Icon(Icons.lunch_dining,
-                color: Color(0xFF00E5FF), size: 20),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  meal.name,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.white,
-                  ),
+          // Energy Balance Summary Card
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+            child: Card(
+              color: colorScheme.surface,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+                side: BorderSide(color: theme.dividerColor),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceAround,
+                  children: [
+                    _SummaryMetric(
+                      label: 'Goal',
+                      value: '$_calorieGoal kcal',
+                      color: colorScheme.onSurface,
+                    ),
+                    _SummaryMetric(
+                      label: 'Logged',
+                      value: '$_totalCaloriesConsumed kcal',
+                      color: colorScheme.primary,
+                    ),
+                    _SummaryMetric(
+                      label: 'Burned',
+                      value: '${_burnedCalories.toInt()} kcal',
+                      color: colorScheme.secondary,
+                    ),
+                    _SummaryMetric(
+                      label: 'Remaining',
+                      value: '$_netCaloriesRemaining',
+                      color: colorScheme.onSurface,
+                    ),
+                  ],
                 ),
-                Text(
-                  '${meal.category} • ${meal.protein}g P | ${meal.carbs}g C | ${meal.fats}g F',
-                  style: const TextStyle(fontSize: 11, color: Colors.white38),
+              ),
+            ),
+          ),
+
+          // Solids (Food) & Liquids (Drinks) Tab Views
+          Expanded(
+            child: TabBarView(
+              controller: _tabController,
+              children: [
+                _buildTabBody(
+                  context: context,
+                  formKey: _foodFormKey,
+                  itemController: _foodItemCtrl,
+                  qtyController: _foodQtyCtrl,
+                  itemHint: 'e.g. Grilled Chicken Breast',
+                  units: _foodUnits,
+                  selectedUnit: _foodUnit,
+                  onUnitChanged: (val) {
+                    if (val != null) setState(() => _foodUnit = val);
+                  },
+                  submitLabel: 'Log Solid Food',
+                  itemType: 'food',
+                ),
+                _buildTabBody(
+                  context: context,
+                  formKey: _drinkFormKey,
+                  itemController: _drinkItemCtrl,
+                  qtyController: _drinkQtyCtrl,
+                  itemHint: 'e.g. Whey Protein Shake',
+                  units: _drinkUnits,
+                  selectedUnit: _drinkUnit,
+                  onUnitChanged: (val) {
+                    if (val != null) setState(() => _drinkUnit = val);
+                  },
+                  submitLabel: 'Log Liquid Drink',
+                  itemType: 'drink',
                 ),
               ],
             ),
           ),
-          Text(
-            '${meal.calories} kcal',
-            style: const TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.bold,
-              color: Color(0xFF76FF03),
-            ),
-          ),
         ],
       ),
+    );
+  }
+
+  Widget _buildTabBody({
+    required BuildContext context,
+    required GlobalKey<FormState> formKey,
+    required TextEditingController itemController,
+    required TextEditingController qtyController,
+    required String itemHint,
+    required List<String> units,
+    required String selectedUnit,
+    required ValueChanged<String?> onUnitChanged,
+    required String submitLabel,
+    required String itemType,
+  }) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final textTheme = theme.textTheme;
+    final filteredLogs =
+        _loggedEntries.where((e) => e.itemType == itemType).toList();
+
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Card(
+          color: colorScheme.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: theme.dividerColor),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Form(
+              key: formKey,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextFormField(
+                    controller: itemController,
+                    enabled: !_isSubmitting,
+                    decoration: InputDecoration(
+                      labelText: 'Item Name',
+                      hintText: itemHint,
+                      border: const OutlineInputBorder(),
+                    ),
+                    validator: (v) => (v == null || v.trim().isEmpty)
+                        ? 'Please enter an item name'
+                        : null,
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextFormField(
+                          controller: qtyController,
+                          enabled: !_isSubmitting,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          decoration: const InputDecoration(
+                            labelText: 'Quantity',
+                            hintText: 'e.g. 150',
+                            border: OutlineInputBorder(),
+                          ),
+                          validator: (v) {
+                            final parsed = double.tryParse(v?.trim() ?? '');
+                            if (parsed == null || parsed <= 0) {
+                              return 'Enter > 0';
+                            }
+                            return null;
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          value: selectedUnit,
+                          decoration: const InputDecoration(
+                            labelText: 'Unit',
+                            border: OutlineInputBorder(),
+                          ),
+                          items: units
+                              .map(
+                                (u) => DropdownMenuItem(
+                                  value: u,
+                                  child: Text(u),
+                                ),
+                              )
+                              .toList(),
+                          onChanged: _isSubmitting ? null : onUnitChanged,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: colorScheme.primary,
+                      foregroundColor: colorScheme.onPrimary,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                    ),
+                    onPressed:
+                        _isSubmitting ? null : () => _submitEntry(itemType: itemType),
+                    child: _isSubmitting
+                        ? SizedBox(
+                            height: 20,
+                            width: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: colorScheme.onPrimary,
+                            ),
+                          )
+                        : Text(submitLabel),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 20),
+        Text(
+          itemType == 'food' ? 'Logged Solids' : 'Logged Liquids',
+          style: textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.bold,
+            color: colorScheme.onSurface,
+          ),
+        ),
+        const SizedBox(height: 8),
+        if (filteredLogs.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 24),
+            child: Text(
+              'No items logged in this section yet.',
+              textAlign: TextAlign.center,
+              style: textTheme.bodyMedium?.copyWith(
+                color: colorScheme.onSurface.withOpacity(0.55),
+              ),
+            ),
+          )
+        else
+          ...filteredLogs.map(
+            (entry) => Card(
+              color: colorScheme.surface,
+              margin: const EdgeInsets.only(bottom: 10),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: BorderSide(color: theme.dividerColor),
+              ),
+              child: ListTile(
+                leading: Icon(
+                  entry.itemType == 'food'
+                      ? Icons.restaurant_rounded
+                      : Icons.local_drink_rounded,
+                  color: colorScheme.primary,
+                ),
+                title: Text(
+                  entry.itemName,
+                  style: textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.bold,
+                    color: colorScheme.onSurface,
+                  ),
+                ),
+                subtitle: Text(
+                  '${entry.quantity} ${entry.unit}',
+                  style: textTheme.bodySmall?.copyWith(
+                    color: colorScheme.onSurface.withOpacity(0.65),
+                  ),
+                ),
+                trailing: Text(
+                  '${entry.calories} kcal',
+                  style: textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.bold,
+                    color: colorScheme.secondary,
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _SummaryMetric extends StatelessWidget {
+  final String label;
+  final String value;
+  final Color color;
+
+  const _SummaryMetric({
+    required this.label,
+    required this.value,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          value,
+          style: textTheme.titleSmall?.copyWith(
+            fontWeight: FontWeight.bold,
+            color: color,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          label,
+          style: textTheme.labelSmall?.copyWith(
+            color: Theme.of(context).colorScheme.onSurface.withOpacity(0.6),
+          ),
+        ),
+      ],
     );
   }
 }

@@ -59,6 +59,7 @@ def signup(
 
     user = User(
         email=body.email,
+        username=body.email[:50],
         hashed_password=hash_password(body.password),
         auth_provider="local",
     )
@@ -161,6 +162,7 @@ def google_login(
         # Auto-register Google user
         user = User(
             email=google_email,
+            username=google_email[:50],
             hashed_password=None,
             auth_provider="google",
             google_id=google_sub,

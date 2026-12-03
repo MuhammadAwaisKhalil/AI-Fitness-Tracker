@@ -4,6 +4,9 @@ Uses EmailStr for strict email validation (requires pydantic[email]).
 """
 
 import re
+from datetime import date, datetime
+from typing import Any, Literal, Optional
+
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
 
@@ -71,3 +74,93 @@ class UserProfile(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+# ── AI Coach: Nutrition & Schedule Schemas ───────────────────────────────────
+class NutritionLogRequest(BaseModel):
+    """Request body for POST /coach/nutrition/log."""
+
+    item: str = Field(..., min_length=1, max_length=255, examples=["grilled chicken breast"])
+    quantity: float = Field(..., gt=0, examples=[150.0])
+    unit: str = Field(..., min_length=1, max_length=50, examples=["grams"])
+    item_type: Literal["food", "drink"] = Field(..., examples=["food"])
+
+
+class NutritionValidationResult(BaseModel):
+    """Structured output expected from the future LLM nutrition validator."""
+
+    is_consumable: bool
+    item_name: str
+    calories: int = 0
+    unit_used: str
+    rejection_reason: Optional[str] = None
+
+
+class NutritionLogResponse(BaseModel):
+    """Response body for POST /coach/nutrition/log."""
+
+    id: int
+    user_id: int
+    item_name: str
+    item_type: str
+    quantity: float
+    unit: str
+    calories: int
+    logged_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class ScheduleRequest(BaseModel):
+    """Request body for POST /coach/schedule/generate."""
+
+    scheduled_date: Optional[date] = Field(
+        default=None,
+        description="Target date for the workout (defaults to today UTC if omitted).",
+    )
+    time_slot: str = Field(..., min_length=1, max_length=100, examples=["07:00 AM - 08:00 AM"])
+    intensity_level: str = Field(..., min_length=1, max_length=50, examples=["moderate"])
+    equipment: bool = Field(..., examples=[True])
+    medical_disability: Optional[str] = Field(
+        default=None,
+        max_length=500,
+        examples=["mild lower back pain"],
+    )
+
+
+class WorkoutScheduleResponse(BaseModel):
+    """Response body for POST /coach/schedule/generate."""
+
+    id: int
+    user_id: int
+    scheduled_date: date
+    time_slot: str
+    intensity_level: str
+    equipment_available: bool
+    exercises: list[dict[str, Any]]
+    synced_to_calendar: bool
+
+    class Config:
+        from_attributes = True
+
+
+class ScheduleExerciseItem(BaseModel):
+    """Structured exercise item returned by the Schedule Agent."""
+
+    exercise_name: str
+    sets: int
+    reps: int
+    estimated_duration: str
+
+
+class ChatRequest(BaseModel):
+    """Request body for POST /coach/chat."""
+
+    message: str = Field(..., min_length=1, max_length=2000, examples=["How much protein should I eat daily?"])
+
+
+class ChatResponse(BaseModel):
+    """Response body for POST /coach/chat."""
+
+    reply: str

@@ -1,0 +1,200 @@
+"""
+AI Coach router — nutrition logging, workout schedule generation, and chat.
+
+All endpoints are secured via OAuth2PasswordBearer (get_current_user).
+LLM calls are delegated to `app.services.llm_service`.
+"""
+
+from datetime import datetime, timezone
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from google.genai import errors as genai_errors
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.auth_utils import get_current_user
+from app.db.database import get_db
+from app.db.models import ChatMessage, NutritionLog, User, UserProfile, WorkoutSchedule
+from app.services.llm_service import (
+    chat_with_coach,
+    evaluate_nutrition,
+    generate_schedule,
+)
+from app.utils.schemas import (
+    ChatRequest,
+    ChatResponse,
+    NutritionLogRequest,
+    NutritionLogResponse,
+    ScheduleRequest,
+    WorkoutScheduleResponse,
+)
+
+router = APIRouter()
+
+
+def _build_profile_context(db: Session, user_id: int) -> dict[str, Any]:
+    """Fetch UserProfile (Hot Context) and serialize it for the LLM service."""
+    profile = db.execute(
+        select(UserProfile).where(UserProfile.user_id == user_id)
+    ).scalar_one_or_none()
+
+    if profile is None:
+        return {}
+
+    return {
+        "weight_kg": profile.weight_kg,
+        "height_cm": profile.height_cm,
+        "fitness_goal": profile.fitness_goal,
+        "medical_conditions": profile.medical_conditions,
+    }
+
+
+@router.post(
+    "/nutrition/log",
+    response_model=NutritionLogResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Validate and log a food or drink item",
+)
+async def log_nutrition(
+    body: NutritionLogRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> NutritionLog:
+    """Validate a consumable item via the Nutrition Agent, then persist to NutritionLog."""
+    try:
+        validation = await evaluate_nutrition(
+            item=body.item,
+            quantity=body.quantity,
+            unit=body.unit,
+            item_type=body.item_type,
+        )
+    except genai_errors.APIError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"AI Nutrition service temporarily unavailable: {exc.message}",
+        ) from exc
+
+    if not validation.is_consumable:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=validation.rejection_reason or "Item is not consumable.",
+        )
+
+    entry = NutritionLog(
+        user_id=current_user.id,
+        item_name=validation.item_name,
+        item_type=body.item_type,
+        quantity=body.quantity,
+        unit=validation.unit_used,
+        calories=validation.calories,
+    )
+    db.add(entry)
+    db.commit()
+    db.refresh(entry)
+    return entry
+
+
+@router.post(
+    "/schedule/generate",
+    response_model=WorkoutScheduleResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Generate and save a workout schedule",
+)
+async def create_workout_schedule(
+    body: ScheduleRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> WorkoutSchedule:
+    """Fetch user's Hot Context profile, generate a workout plan via LLM, and save to DB."""
+    profile_context = _build_profile_context(db, current_user.id)
+    try:
+        exercises = await generate_schedule(profile_context, body)
+    except genai_errors.APIError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"AI Schedule service temporarily unavailable: {exc.message}",
+        ) from exc
+    target_date = body.scheduled_date or datetime.now(timezone.utc).date()
+
+    schedule = WorkoutSchedule(
+        user_id=current_user.id,
+        scheduled_date=target_date,
+        time_slot=body.time_slot,
+        intensity_level=body.intensity_level,
+        equipment_available=body.equipment,
+        exercises=exercises,
+        synced_to_calendar=False,
+    )
+    db.add(schedule)
+    db.commit()
+    db.refresh(schedule)
+
+    # TODO: If auth_provider == 'google', trigger Google Calendar sync.
+    if current_user.auth_provider == "google":
+        pass
+
+    return schedule
+
+
+@router.post(
+    "/chat",
+    response_model=ChatResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Chat with the AI Fitness Coach",
+)
+async def coach_chat(
+    body: ChatRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ChatResponse:
+    """Fetch recent conversation history + Hot Context profile, call LLM, and persist turn."""
+    profile_context = _build_profile_context(db, current_user.id)
+
+    # Fetch the last 10 messages for this user, then order ascending by timestamp
+    recent_rows = list(
+        reversed(
+            db.execute(
+                select(ChatMessage)
+                .where(ChatMessage.user_id == current_user.id)
+                .order_by(ChatMessage.timestamp.desc(), ChatMessage.id.desc())
+                .limit(10)
+            )
+            .scalars()
+            .all()
+        )
+    )
+    previous_messages = [
+        {"role": row.role, "content": row.message_text} for row in recent_rows
+    ]
+
+    try:
+        reply = await chat_with_coach(
+            current_user.id,
+            profile_context,
+            body.message,
+            previous_messages,
+        )
+    except genai_errors.APIError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"AI Coach temporarily unavailable: {exc.message}",
+        ) from exc
+
+    db.add_all(
+        [
+            ChatMessage(
+                user_id=current_user.id,
+                role="user",
+                message_text=body.message,
+            ),
+            ChatMessage(
+                user_id=current_user.id,
+                role="model",
+                message_text=reply,
+            ),
+        ]
+    )
+    db.commit()
+
+    return ChatResponse(reply=reply)

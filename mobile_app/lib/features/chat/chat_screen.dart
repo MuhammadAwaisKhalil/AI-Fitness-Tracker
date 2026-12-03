@@ -1,108 +1,69 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
-class ChatMessage {
-  final String text;
-  final bool isUser;
-  final DateTime timestamp;
+import '../../providers/chat_provider.dart';
 
-  ChatMessage({
-    required this.text,
-    required this.isUser,
-    required this.timestamp,
+/// Shared conversational AI Fitness Coach widget.
+///
+/// Rendered both as the dedicated [ChatScreen] tab and inside the
+/// [FloatingChatHead] modal [DraggableScrollableSheet], backed by [ChatProvider]
+/// so conversation history stays synced everywhere.
+class CoachChatView extends StatefulWidget {
+  final ScrollController? scrollController;
+  final bool isModal;
+  final VoidCallback? onClose;
+
+  const CoachChatView({
+    super.key,
+    this.scrollController,
+    this.isModal = false,
+    this.onClose,
   });
-}
-
-/// Offline conversational AI Fitness & Biomechanics Coach.
-/// Provides immediate, intelligent answers for workout form, routine planning,
-/// cardio pacing, and nutrition advice.
-class ChatScreen extends StatefulWidget {
-  const ChatScreen({Key? key}) : super(key: key);
 
   @override
-  State<ChatScreen> createState() => _ChatScreenState();
+  State<CoachChatView> createState() => _CoachChatViewState();
 }
 
-class _ChatScreenState extends State<ChatScreen> {
+class _CoachChatViewState extends State<CoachChatView> {
   final TextEditingController _controller = TextEditingController();
-  final ScrollController _scrollController = ScrollController();
-  final List<ChatMessage> _messages = [];
-  bool _isTyping = false;
+  late final ScrollController _internalScrollController;
+  int _lastRenderedCount = 0;
 
-  final List<String> _quickPrompts = [
+  static const List<String> _quickPrompts = [
     'How do I fix my squat depth?',
-    'Tips to stop sagging during push-ups',
-    'Best cardio routine for fat loss',
-    'How long should I hold a plank?',
+    'Best protein intake for muscle gain?',
+    'How did my workouts go this week?',
     'What should I eat post-workout?',
   ];
+
+  ScrollController get _activeScrollController =>
+      widget.scrollController ?? _internalScrollController;
 
   @override
   void initState() {
     super.initState();
-    _messages.add(
-      ChatMessage(
-        text:
-            'Hello! I am your AI Biomechanics & Performance Coach. Ask me anything about your exercise form, tempo, cardio pacing, or nutrition plan!',
-        isUser: false,
-        timestamp: DateTime.now(),
-      ),
-    );
+    _internalScrollController = ScrollController();
   }
 
-  void _sendMessage(String text) {
+  @override
+  void dispose() {
+    _controller.dispose();
+    _internalScrollController.dispose();
+    super.dispose();
+  }
+
+  void _sendMessage(BuildContext context, String text) {
     if (text.trim().isEmpty) return;
-
-    final userMsg = text.trim();
     _controller.clear();
-
-    setState(() {
-      _messages.add(
-        ChatMessage(text: userMsg, isUser: true, timestamp: DateTime.now()),
-      );
-      _isTyping = true;
-    });
-
+    context.read<ChatProvider>().sendMessage(text);
     _scrollToBottom();
-
-    // Simulate intelligent coach reply with realistic delay
-    Future.delayed(const Duration(milliseconds: 600), () {
-      if (!mounted) return;
-      final reply = _generateCoachReply(userMsg);
-      setState(() {
-        _isTyping = false;
-        _messages.add(
-          ChatMessage(text: reply, isUser: false, timestamp: DateTime.now()),
-        );
-      });
-      _scrollToBottom();
-    });
-  }
-
-  String _generateCoachReply(String prompt) {
-    final lower = prompt.toLowerCase();
-
-    if (lower.contains('squat')) {
-      return 'For deep squats: Keep your feet shoulder-width apart with toes flared out 15-30°. Initiate the descent by sending your hips back first, driving knees outward over your toes. Ensure your femur reaches parallel (below 100° knee angle) while keeping your chest proud and spine neutral.';
-    } else if (lower.contains('push-up') || lower.contains('pushup')) {
-      return 'Push-up form tip: Keep your body as a rigid plank (shoulder-hip-ankle angle > 155°). Do not let your lower back sag. Angle your elbows back at roughly 45° to protect your shoulder rotator cuffs, and lower until your chest is 2-3 inches off the ground.';
-    } else if (lower.contains('plank') || lower.contains('core')) {
-      return 'Plank biomechanics: Avoid piking your hips up or letting them droop toward the floor. Actively squeeze your glutes, press into your forearms to fill your upper back, and breathe steadily. Aim for 3-4 sets of 45-60 second holds with crisp alignment.';
-    } else if (lower.contains('cardio') || lower.contains('jumping jack') || lower.contains('fat loss')) {
-      return 'Cardio strategy: High-intensity interval training (HIIT) with jumping jacks and high knees accelerates calorie burn and boosts VO2 max. Aim for 30s max effort followed by 20s active rest for 8-10 rounds!';
-    } else if (lower.contains('eat') || lower.contains('food') || lower.contains('protein') || lower.contains('nutrition')) {
-      return 'Post-workout fuel: Consume 25-35g of fast-digesting protein alongside complex carbohydrates within 45-60 minutes post-session to optimize muscle protein synthesis and replenish glycogen stores.';
-    } else if (lower.contains('shoulder') || lower.contains('press')) {
-      return 'Shoulder Press: Keep your core braced and ribs tucked down so you do not hyper-extend your lumbar spine. Press the weights straight overhead until your elbows reach 160°+ extension with bicep near your ear.';
-    } else {
-      return 'Great question! In fitness and biomechanics, consistency and controlled tempo always beat reckless volume. Focus on strict form, track your reps on the Workout screen, and refuel with adequate protein!';
-    }
   }
 
   void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scrollController.hasClients) {
-        _scrollController.animateTo(
-          _scrollController.position.maxScrollExtent,
+      if (_activeScrollController.hasClients) {
+        _activeScrollController.animateTo(
+          _activeScrollController.position.maxScrollExtent,
           duration: const Duration(milliseconds: 250),
           curve: Curves.easeOut,
         );
@@ -112,148 +73,275 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final textTheme = theme.textTheme;
+    final chatProvider = context.watch<ChatProvider>();
+    final messages = chatProvider.messages;
+
+    if (messages.length != _lastRenderedCount) {
+      _lastRenderedCount = messages.length;
+      _scrollToBottom();
+    }
+
+    return Column(
+      children: [
+        if (widget.isModal) _ModalHeader(onClose: widget.onClose),
+
+        // Quick Prompt Chips
+        SizedBox(
+          height: 48,
+          child: ListView.builder(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            itemCount: _quickPrompts.length,
+            itemBuilder: (context, index) {
+              final prompt = _quickPrompts[index];
+              return Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: ActionChip(
+                  backgroundColor: colorScheme.surface,
+                  side: BorderSide(color: theme.dividerColor),
+                  label: Text(
+                    prompt,
+                    style: textTheme.labelSmall?.copyWith(
+                      color: colorScheme.primary,
+                    ),
+                  ),
+                  onPressed: () => _sendMessage(context, prompt),
+                ),
+              );
+            },
+          ),
+        ),
+
+        Divider(height: 1, color: theme.dividerColor),
+
+        // Scrolling Message Bubbles
+        Expanded(
+          child: ListView.builder(
+            controller: _activeScrollController,
+            padding: const EdgeInsets.all(16),
+            itemCount: messages.length,
+            itemBuilder: (context, index) {
+              return _MessageBubble(message: messages[index]);
+            },
+          ),
+        ),
+
+        // Typing Indicator
+        if (chatProvider.isTyping)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: colorScheme.primary,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Text(
+                  'Coach is thinking...',
+                  style: textTheme.bodySmall?.copyWith(
+                    color: colorScheme.onSurface.withOpacity(0.6),
+                    fontStyle: FontStyle.italic,
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+        // Bottom Input Bar
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: colorScheme.surface,
+            border: Border(top: BorderSide(color: theme.dividerColor)),
+          ),
+          child: SafeArea(
+            top: false,
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _controller,
+                    style: textTheme.bodyMedium?.copyWith(
+                      color: colorScheme.onSurface,
+                    ),
+                    decoration: InputDecoration(
+                      hintText: 'Ask your AI Fitness Coach...',
+                      hintStyle: textTheme.bodyMedium?.copyWith(
+                        color: colorScheme.onSurface.withOpacity(0.45),
+                      ),
+                      border: InputBorder.none,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 8,
+                      ),
+                    ),
+                    onSubmitted: (val) => _sendMessage(context, val),
+                  ),
+                ),
+                IconButton(
+                  icon: Icon(
+                    Icons.send_rounded,
+                    color: chatProvider.isTyping
+                        ? colorScheme.onSurface.withOpacity(0.3)
+                        : colorScheme.primary,
+                  ),
+                  onPressed: chatProvider.isTyping
+                      ? null
+                      : () => _sendMessage(context, _controller.text),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Dedicated main AI Coach Chat tab screen.
+class ChatScreen extends StatelessWidget {
+  const ChatScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final textTheme = theme.textTheme;
+
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
-        backgroundColor: Colors.black,
+        backgroundColor: theme.scaffoldBackgroundColor,
         elevation: 0,
-        title: const Row(
+        title: Row(
           children: [
             CircleAvatar(
               radius: 16,
-              backgroundColor: Color(0xFF00E5FF),
-              child: Icon(Icons.psychology, color: Colors.black, size: 20),
+              backgroundColor: colorScheme.primary,
+              child: Icon(
+                Icons.psychology,
+                color: colorScheme.onPrimary,
+                size: 20,
+              ),
             ),
-            SizedBox(width: 10),
+            const SizedBox(width: 10),
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'AI Biomechanics Coach',
-                  style: TextStyle(
-                    fontSize: 16,
+                  'AI Fitness Coach',
+                  style: textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.bold,
-                    color: Colors.white,
+                    color: colorScheme.onSurface,
                   ),
                 ),
                 Text(
-                  'Real-time Form & Performance AI',
-                  style: TextStyle(fontSize: 11, color: Color(0xFF76FF03)),
+                  'Context-Aware Coaching & Tools',
+                  style: textTheme.labelSmall?.copyWith(
+                    color: colorScheme.secondary,
+                  ),
                 ),
               ],
             ),
           ],
         ),
       ),
-      body: Column(
-        children: [
-          // Quick Prompts Chips
-          Container(
-            height: 48,
-            padding: const EdgeInsets.symmetric(vertical: 6),
-            child: ListView.builder(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              itemCount: _quickPrompts.length,
-              itemBuilder: (context, index) {
-                final prompt = _quickPrompts[index];
-                return Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: ActionChip(
-                    backgroundColor: const Color(0xFF1E1E1E),
-                    side: const BorderSide(color: Colors.white12),
-                    label: Text(
-                      prompt,
-                      style: const TextStyle(fontSize: 12, color: Color(0xFF00E5FF)),
-                    ),
-                    onPressed: () => _sendMessage(prompt),
-                  ),
-                );
-              },
-            ),
-          ),
-
-          const Divider(height: 1, color: Colors.white10),
-
-          // Messages List
-          Expanded(
-            child: ListView.builder(
-              controller: _scrollController,
-              padding: const EdgeInsets.all(16),
-              itemCount: _messages.length,
-              itemBuilder: (context, index) {
-                final msg = _messages[index];
-                return _buildMessageBubble(msg);
-              },
-            ),
-          ),
-
-          if (_isTyping)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
-              child: Row(
-                children: [
-                  const SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Color(0xFF00E5FF),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Text(
-                    'Coach is analyzing biomechanics...',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: Colors.white.withOpacity(0.5),
-                      fontStyle: FontStyle.italic,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-          // Input Bar
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: const BoxDecoration(
-              color: Color(0xFF1E1E1E),
-              border: Border(top: BorderSide(color: Colors.white10)),
-            ),
-            child: SafeArea(
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _controller,
-                      style: const TextStyle(color: Colors.white),
-                      decoration: InputDecoration(
-                        hintText: 'Ask about form, reps, tempo...',
-                        hintStyle: TextStyle(color: Colors.white.withOpacity(0.35)),
-                        border: InputBorder.none,
-                        contentPadding:
-                            const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                      ),
-                      onSubmitted: _sendMessage,
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.send_rounded, color: Color(0xFF00E5FF)),
-                    onPressed: () => _sendMessage(_controller.text),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
+      body: const CoachChatView(),
     );
   }
+}
 
-  Widget _buildMessageBubble(ChatMessage msg) {
+class _ModalHeader extends StatelessWidget {
+  final VoidCallback? onClose;
+
+  const _ModalHeader({this.onClose});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final textTheme = theme.textTheme;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const SizedBox(height: 8),
+        Container(
+          width: 40,
+          height: 4,
+          decoration: BoxDecoration(
+            color: colorScheme.onSurface.withOpacity(0.25),
+            borderRadius: BorderRadius.circular(2),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: Row(
+            children: [
+              CircleAvatar(
+                radius: 15,
+                backgroundColor: colorScheme.primary,
+                child: Icon(
+                  Icons.psychology,
+                  color: colorScheme.onPrimary,
+                  size: 18,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'AI Fitness Coach',
+                  style: textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.bold,
+                    color: colorScheme.onSurface,
+                  ),
+                ),
+              ),
+              IconButton(
+                icon: Icon(Icons.close, color: colorScheme.onSurface),
+                onPressed: onClose ?? () => Navigator.of(context).pop(),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _MessageBubble extends StatelessWidget {
+  final CoachChatMessage message;
+
+  const _MessageBubble({required this.message});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final textTheme = theme.textTheme;
+
+    final Color bubbleColor = message.isUser
+        ? colorScheme.primary
+        : message.isError
+            ? colorScheme.errorContainer
+            : colorScheme.surface;
+
+    final Color textColor = message.isUser
+        ? colorScheme.onPrimary
+        : message.isError
+            ? colorScheme.onErrorContainer
+            : colorScheme.onSurface;
+
     return Align(
-      alignment: msg.isUser ? Alignment.centerRight : Alignment.centerLeft,
+      alignment: message.isUser ? Alignment.centerRight : Alignment.centerLeft,
       child: Container(
         margin: const EdgeInsets.only(bottom: 12),
         constraints: BoxConstraints(
@@ -261,22 +349,21 @@ class _ChatScreenState extends State<ChatScreen> {
         ),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         decoration: BoxDecoration(
-          color: msg.isUser ? const Color(0xFF00E5FF) : const Color(0xFF1E1E1E),
+          color: bubbleColor,
           borderRadius: BorderRadius.only(
             topLeft: const Radius.circular(16),
             topRight: const Radius.circular(16),
-            bottomLeft: Radius.circular(msg.isUser ? 16 : 4),
-            bottomRight: Radius.circular(msg.isUser ? 4 : 16),
+            bottomLeft: Radius.circular(message.isUser ? 16 : 4),
+            bottomRight: Radius.circular(message.isUser ? 4 : 16),
           ),
           border: Border.all(
-            color: msg.isUser ? Colors.transparent : Colors.white12,
+            color: message.isUser ? Colors.transparent : theme.dividerColor,
           ),
         ),
         child: Text(
-          msg.text,
-          style: TextStyle(
-            color: msg.isUser ? Colors.black : Colors.white,
-            fontSize: 14,
+          message.text,
+          style: textTheme.bodyMedium?.copyWith(
+            color: textColor,
             height: 1.35,
           ),
         ),

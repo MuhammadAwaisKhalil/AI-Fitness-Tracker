@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.routers import user
+from app.routers import coach, user
 
 
 @asynccontextmanager
@@ -41,6 +41,7 @@ app.add_middleware(
 
 # ── Routers ───────────────────────────────────────────────────────────────────
 app.include_router(user.router, prefix="/user", tags=["Authentication"])
+app.include_router(coach.router, prefix="/coach", tags=["AI Coach"])
 
 
 @app.get("/", tags=["Health"])
