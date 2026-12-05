@@ -355,7 +355,9 @@ class _WorkoutScreenState extends State<WorkoutScreen>
     );
     showDialog(
       context: context,
-      barrierDismissible: true,
+      // Tapping outside used to close the dialog and silently drop the set;
+      // the user now picks Save or Discard explicitly.
+      barrierDismissible: false,
       builder: (ctx) => WorkoutSummaryDialog(
         exerciseName: currentSpec.name,
         totalReps: _repCounter.reps,

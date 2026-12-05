@@ -145,6 +145,38 @@ def log_workout(
     return entry
 
 
+@router.get(
+    "/workout/logs",
+    response_model=list[WorkoutLogResponse],
+    status_code=status.HTTP_200_OK,
+    summary="List the user's saved workouts, newest first",
+)
+def list_workout_logs(
+    days: int = Query(
+        default=60, ge=1, le=365, description="How many days back to include."
+    ),
+    limit: int = Query(default=500, ge=1, le=2000),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[WorkoutLog]:
+    """Read-only: sets saved by /workout/log, so the app can restore progress
+    and history after a restart or on another phone."""
+    since = datetime.now(timezone.utc) - timedelta(days=days)
+    return list(
+        db.execute(
+            select(WorkoutLog)
+            .where(
+                WorkoutLog.user_id == current_user.id,
+                WorkoutLog.logged_at >= since,
+            )
+            .order_by(WorkoutLog.logged_at.desc(), WorkoutLog.id.desc())
+            .limit(limit)
+        )
+        .scalars()
+        .all()
+    )
+
+
 @router.post(
     "/schedule/generate",
     response_model=WorkoutScheduleResponse,

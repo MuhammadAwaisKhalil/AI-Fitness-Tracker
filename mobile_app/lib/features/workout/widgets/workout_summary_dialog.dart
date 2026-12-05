@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/ui_kit.dart';
 import '../../../core/storage/local_database.dart';
-import '../../../services/api_service.dart';
 
 /// Modal dialog presented after finishing an exercise set.
 /// Displays AI Form Diagnosis, Rep breakdown, and saves to history.
@@ -201,41 +200,30 @@ class WorkoutSummaryDialog extends StatelessWidget {
                           timestamp: DateTime.now(),
                           summaryFeedback: _getDiagnosisFeedback(),
                         );
-                        await LocalDatabase.instance.saveSession(session);
+                        // Saved on the phone immediately; the upload runs
+                        // after the dialog closes and is retried on the next
+                        // sync if it fails.
+                        final upload =
+                            LocalDatabase.instance.saveSession(session);
                         onSaved();
                         if (!context.mounted) return;
 
-                        // The app-level messenger outlives this dialog, so it can
-                        // still report the server sync result after we close.
+                        // The app-level messenger outlives this dialog, so it
+                        // can still report the upload result after we close.
                         final messenger = ScaffoldMessenger.of(context);
                         Navigator.of(context).pop();
+                        final error = await upload;
                         messenger.showSnackBar(
-                          const SnackBar(
-                            content: Text('Workout saved to History!'),
+                          SnackBar(
+                            content: Text(
+                              error == null
+                                  ? 'Workout saved'
+                                  : 'Saved on this phone. Will sync when the '
+                                      'server is reachable ($error)',
+                            ),
                             backgroundColor: AppColors.surface,
                           ),
                         );
-
-                        // Upload in the background so the AI Coach can see
-                        // camera workouts too. The local save above already
-                        // succeeded, so a failure here only gets a notice.
-                        try {
-                          await ApiService.instance.logWorkout(
-                            exerciseName: exerciseName,
-                            totalReps: totalReps,
-                            durationSeconds: durationSeconds,
-                            caloriesBurned: caloriesBurned,
-                          );
-                        } on ApiException catch (e) {
-                          messenger.showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                'Saved on this phone only. AI Coach sync failed: ${e.message}',
-                              ),
-                              backgroundColor: AppColors.surface,
-                            ),
-                          );
-                        }
                       },
                       child: const Text(
                         'Save Set',

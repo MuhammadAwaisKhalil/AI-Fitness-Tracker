@@ -53,6 +53,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
   }
 
   Future<void> _pullToRefresh() async {
+    await LocalDatabase.instance.sync();
     _refreshData();
     await _allData;
   }
@@ -208,9 +209,12 @@ class _HistoryScreenState extends State<HistoryScreen> {
   }
 
   Widget _sessionCard(WorkoutSession s) {
-    final scoreColor = s.formScore >= 85
-        ? AppColors.lime
-        : (s.formScore >= 70 ? AppColors.textPrimary : AppColors.warning);
+    final score = s.formScore;
+    final scoreColor = score == null
+        ? AppColors.textMuted
+        : score >= 85
+            ? AppColors.lime
+            : (score >= 70 ? AppColors.textPrimary : AppColors.warning);
 
     final dateStr =
         '${_months[s.timestamp.month - 1]} ${s.timestamp.day}  •  ${s.timestamp.hour.toString().padLeft(2, '0')}:${s.timestamp.minute.toString().padLeft(2, '0')}';
@@ -252,7 +256,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     Text(
-                      '${s.formScore.toInt()}%',
+                      score == null ? '—' : '${score.toInt()}%',
                       style: TextStyle(
                         fontSize: 20,
                         fontWeight: FontWeight.w900,
@@ -271,7 +275,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
             ClipRRect(
               borderRadius: BorderRadius.circular(AppRadii.pill),
               child: LinearProgressIndicator(
-                value: (s.formScore / 100).clamp(0.0, 1.0),
+                value: ((score ?? 0) / 100).clamp(0.0, 1.0),
                 minHeight: 5,
                 color: scoreColor,
               ),

@@ -76,6 +76,42 @@ class ScheduledExercise {
   }
 }
 
+/// One saved set from `GET /coach/workout/logs`.
+class WorkoutLogResult {
+  final int id;
+  final String exerciseName;
+  final int? reps;
+  final double? durationMinutes;
+  final int? caloriesBurned;
+
+  /// When the server saved it, converted to the phone's local time.
+  final DateTime loggedAt;
+
+  const WorkoutLogResult({
+    required this.id,
+    required this.exerciseName,
+    required this.reps,
+    required this.durationMinutes,
+    required this.caloriesBurned,
+    required this.loggedAt,
+  });
+
+  factory WorkoutLogResult.fromJson(Map<String, dynamic> j) => WorkoutLogResult(
+        id: (j['id'] as num).toInt(),
+        exerciseName: j['exercise_name'] as String,
+        reps: (j['reps'] as num?)?.toInt(),
+        durationMinutes: (j['duration_minutes'] as num?)?.toDouble(),
+        caloriesBurned: (j['calories_burned'] as num?)?.toInt(),
+        loggedAt: _parseServerTime(j['logged_at'] as String),
+      );
+
+  /// The server sends UTC; a timestamp without an offset is treated as UTC.
+  static DateTime _parseServerTime(String raw) {
+    final hasZone = RegExp(r'(Z|[+-]\d{2}:?\d{2})$').hasMatch(raw);
+    return DateTime.parse(hasZone ? raw : '${raw}Z').toLocal();
+  }
+}
+
 /// Response model for `POST /coach/schedule/generate`.
 class WorkoutScheduleResult {
   final int id;
@@ -283,6 +319,34 @@ class ApiService {
       throw ApiException(
         response.statusCode,
         _extractErrorMessage(response, 'Could not load your workout plans.'),
+      );
+    } on ApiException {
+      rethrow;
+    } on TimeoutException {
+      throw const ApiException(408, 'Request timed out. Check your connection.');
+    } catch (e) {
+      throw ApiException(500, 'Network error: $e');
+    }
+  }
+
+  /// `GET /coach/workout/logs`: the user's saved sets, newest first.
+  Future<List<WorkoutLogResult>> fetchWorkoutLogs({int days = 60}) async {
+    try {
+      final headers = await _authHeaders();
+      final uri = Uri.parse(ApiConfig.workoutLogsUrl)
+          .replace(queryParameters: {'days': '$days'});
+      final response =
+          await http.get(uri, headers: headers).timeout(_timeout);
+
+      if (response.statusCode == 200) {
+        final list = jsonDecode(response.body) as List<dynamic>;
+        return list
+            .map((e) => WorkoutLogResult.fromJson(e as Map<String, dynamic>))
+            .toList();
+      }
+      throw ApiException(
+        response.statusCode,
+        _extractErrorMessage(response, 'Could not load your workouts.'),
       );
     } on ApiException {
       rethrow;

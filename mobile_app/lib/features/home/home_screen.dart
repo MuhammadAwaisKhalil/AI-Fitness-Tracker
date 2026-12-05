@@ -44,11 +44,19 @@ class _HomeScreenState extends State<HomeScreen> {
     LocalDatabase.instance.revision.addListener(_loadStats);
     // Home is rebuilt after every sign-in, so this loads the signed-in
     // user's saved plans from the server.
-    if (AuthService.instance.isLoggedIn) PlanStore.instance.refresh();
+    // It also pulls saved workouts so today's progress survives restarts.
+    if (AuthService.instance.isLoggedIn) {
+      PlanStore.instance.refresh();
+      LocalDatabase.instance.sync();
+    }
   }
 
   Future<void> _refreshAll() async {
-    await Future.wait([_loadStats(), PlanStore.instance.refresh()]);
+    await Future.wait([
+      LocalDatabase.instance.sync(),
+      PlanStore.instance.refresh(),
+    ]);
+    await _loadStats();
   }
 
   @override

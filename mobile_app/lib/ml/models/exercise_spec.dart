@@ -61,13 +61,14 @@ class ExerciseSpec {
   /// For instance: ["shoulder", "elbow", "wrist"] for curls.
   final List<String> joints;
 
-  /// Angle at/above this = start position (arm straight, standing, plank)
+  /// Joint angle in the start position (arm straight, standing, plank).
   final double extended;
 
-  /// Angle at/below this = full-depth rep
+  /// Joint angle at full range. May be above or below [extended]: for a
+  /// squat it is lower, for a shoulder press or jumping jack it is higher.
   final double flexed;
 
-  /// Dipping below this but not reaching `flexed` = partial rep
+  /// Reaching past this but not [flexed] is a partial rep (not counted).
   final double partial;
 
   /// Feedback string for a partial rep
@@ -88,6 +89,22 @@ class ExerciseSpec {
   /// Optional custom form check callback: (joints, side) -> warning string or null
   final FormCheckFn? formCheck;
 
+  /// Track whichever side is moving more (for alternating curls or high
+  /// knees) instead of the side the camera sees best.
+  final bool trackBothSides;
+
+  /// With [trackBothSides]: every side's movement is its own rep (high
+  /// knees). Otherwise both sides finishing together count as one rep
+  /// (curling or pressing with both arms at once).
+  final bool countEachSide;
+
+  /// Exercise is done lying face-down (push-up, plank): reps and hold time
+  /// only count while the body is roughly horizontal.
+  final bool horizontalBody;
+
+  /// Spoken/shown when full range is reached, before returning.
+  final String depthMsg;
+
   const ExerciseSpec({
     required this.name,
     this.category = ExerciseCategory.strength,
@@ -102,5 +119,13 @@ class ExerciseSpec {
     this.setupInstruction = 'Get into starting position facing the camera',
     this.visualCue = 'Maintain controlled tempo and full range of motion',
     this.formCheck,
+    this.trackBothSides = false,
+    this.countEachSide = false,
+    this.horizontalBody = false,
+    this.depthMsg = 'Full range! Now back to start',
   });
+
+  /// +1 when the angle closes during the rep (curl, squat), -1 when it opens
+  /// (shoulder press, jumping jacks).
+  double get direction => flexed < extended ? 1.0 : -1.0;
 }

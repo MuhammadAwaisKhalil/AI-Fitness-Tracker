@@ -106,6 +106,7 @@ class _ProfileSheet extends StatelessWidget {
     await AuthService.instance.logOut();
     chat.reset();
     PlanStore.instance.reset();
+    LocalDatabase.instance.reset();
     navigator.pushNamedAndRemoveUntil('/auth', (_) => false);
   }
 
