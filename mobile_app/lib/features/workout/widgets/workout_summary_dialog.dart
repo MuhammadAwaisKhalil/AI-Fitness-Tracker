@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../../../core/theme/app_theme.dart';
+import '../../../core/theme/ui_kit.dart';
 import '../../../core/storage/local_database.dart';
 import '../../../services/api_service.dart';
 
@@ -27,9 +29,9 @@ class WorkoutSummaryDialog extends StatelessWidget {
   }) : super(key: key);
 
   Color _getScoreColor() {
-    if (formScore >= 85) return const Color(0xFF76FF03);
-    if (formScore >= 70) return const Color(0xFF00E5FF);
-    return const Color(0xFFFFAB00);
+    if (formScore >= 85) return AppColors.lime;
+    if (formScore >= 70) return AppColors.textPrimary;
+    return AppColors.warning;
   }
 
   String _getDiagnosisFeedback() {
@@ -53,10 +55,9 @@ class WorkoutSummaryDialog extends StatelessWidget {
     final durationStr = '${minutes}m ${seconds}s';
 
     return Dialog(
-      backgroundColor: const Color(0xFF1E1E1E),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      backgroundColor: AppColors.surface,
       child: Padding(
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.all(22),
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -66,58 +67,39 @@ class WorkoutSummaryDialog extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   const Text(
-                    'Workout Summary',
+                    'Set Complete',
                     style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.white,
+                      fontSize: 21,
+                      fontWeight: FontWeight.w900,
+                      color: AppColors.textPrimary,
                     ),
                   ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: Colors.white10,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Text(
-                      exerciseName,
-                      style: const TextStyle(
-                        color: Color(0xFF00E5FF),
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
+                  Flexible(child: AppPill(label: exerciseName)),
                 ],
               ),
               const SizedBox(height: 20),
 
-              // Form Score Ring / Badge
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(color: scoreColor, width: 4),
-                  boxShadow: [
-                    BoxShadow(
-                      color: scoreColor.withOpacity(0.2),
-                      blurRadius: 16,
-                      spreadRadius: 2,
-                    ),
-                  ],
-                ),
+              // Form score ring
+              ProgressRing(
+                value: (formScore / 100).clamp(0.0, 1.0),
+                size: 132,
+                stroke: 11,
+                color: scoreColor,
                 child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
                       '${formScore.toInt()}%',
-                      style: TextStyle(
+                      style: const TextStyle(
                         fontSize: 32,
-                        fontWeight: FontWeight.bold,
-                        color: scoreColor,
+                        fontWeight: FontWeight.w900,
+                        color: AppColors.textPrimary,
+                        letterSpacing: -1,
                       ),
                     ),
                     const Text(
                       'Form Score',
-                      style: TextStyle(fontSize: 11, color: Colors.white70),
+                      style: TextStyle(fontSize: 11.5, color: AppColors.textSecondary),
                     ),
                   ],
                 ),
@@ -133,7 +115,7 @@ class WorkoutSummaryDialog extends StatelessWidget {
                   const SizedBox(width: 10),
                   Expanded(
                     child: _statCard('Clean Reps', '$goodReps', Icons.check_circle,
-                        iconColor: const Color(0xFF76FF03)),
+                        iconColor: AppColors.lime),
                   ),
                 ],
               ),
@@ -149,7 +131,7 @@ class WorkoutSummaryDialog extends StatelessWidget {
                       'Calories',
                       '${caloriesBurned.toStringAsFixed(1)} kcal',
                       Icons.local_fire_department,
-                      iconColor: const Color(0xFFFF5252),
+                      iconColor: AppColors.lime,
                     ),
                   ),
                 ],
@@ -160,23 +142,23 @@ class WorkoutSummaryDialog extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: Colors.black45,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.white12),
+                  color: AppColors.limeTint(0.07),
+                  borderRadius: BorderRadius.circular(AppRadii.tile),
+                  border: Border.all(color: AppColors.limeTint(0.25)),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Row(
                       children: [
-                        Icon(Icons.auto_awesome, color: Color(0xFF00E5FF), size: 16),
+                        Icon(Icons.auto_awesome, color: AppColors.lime, size: 16),
                         SizedBox(width: 6),
                         Text(
                           'AI Biomechanical Diagnosis',
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.bold,
-                            color: Color(0xFF00E5FF),
+                            color: AppColors.lime,
                           ),
                         ),
                       ],
@@ -184,7 +166,7 @@ class WorkoutSummaryDialog extends StatelessWidget {
                     const SizedBox(height: 6),
                     Text(
                       _getDiagnosisFeedback(),
-                      style: const TextStyle(fontSize: 12, color: Colors.white70),
+                      style: const TextStyle(fontSize: 12.5, color: AppColors.textSecondary, height: 1.4),
                     ),
                   ],
                 ),
@@ -197,11 +179,7 @@ class WorkoutSummaryDialog extends StatelessWidget {
                   Expanded(
                     child: OutlinedButton(
                       style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.white70,
-                        side: const BorderSide(color: Colors.white24),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
+                        foregroundColor: AppColors.textSecondary,
                       ),
                       onPressed: () => Navigator.of(context).pop(),
                       child: const Text('Discard'),
@@ -210,13 +188,6 @@ class WorkoutSummaryDialog extends StatelessWidget {
                   const SizedBox(width: 10),
                   Expanded(
                     child: ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF00E5FF),
-                        foregroundColor: Colors.black,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
                       onPressed: () async {
                         final session = WorkoutSession(
                           id: DateTime.now().millisecondsSinceEpoch.toString(),
@@ -241,7 +212,7 @@ class WorkoutSummaryDialog extends StatelessWidget {
                         messenger.showSnackBar(
                           const SnackBar(
                             content: Text('Workout saved to History!'),
-                            backgroundColor: Color(0xFF1E1E1E),
+                            backgroundColor: AppColors.surface,
                           ),
                         );
 
@@ -261,7 +232,7 @@ class WorkoutSummaryDialog extends StatelessWidget {
                               content: Text(
                                 'Saved on this phone only. AI Coach sync failed: ${e.message}',
                               ),
-                              backgroundColor: const Color(0xFF1E1E1E),
+                              backgroundColor: AppColors.surface,
                             ),
                           );
                         }
@@ -285,13 +256,12 @@ class WorkoutSummaryDialog extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
-        color: Colors.black26,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: Colors.white10),
+        color: AppColors.surfaceHigh,
+        borderRadius: BorderRadius.circular(AppRadii.small),
       ),
       child: Row(
         children: [
-          Icon(icon, size: 20, color: iconColor ?? Colors.white70),
+          Icon(icon, size: 20, color: iconColor ?? AppColors.lime),
           const SizedBox(width: 8),
           Expanded(
             child: Column(
@@ -299,14 +269,14 @@ class WorkoutSummaryDialog extends StatelessWidget {
               children: [
                 Text(
                   label,
-                  style: const TextStyle(fontSize: 10, color: Colors.white38),
+                  style: const TextStyle(fontSize: 10.5, color: AppColors.textMuted),
                 ),
                 Text(
                   value,
                   style: const TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.bold,
-                    color: Colors.white,
+                    color: AppColors.textPrimary,
                   ),
                   overflow: TextOverflow.ellipsis,
                 ),

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import 'core/theme/app_theme.dart';
 import 'features/auth/screens/auth_screen.dart';
 import 'features/auth/services/auth_service.dart';
 import 'features/chat/chat_screen.dart';
@@ -21,14 +22,7 @@ void main() async {
     DeviceOrientation.portraitUp,
   ]);
 
-  SystemChrome.setSystemUIOverlayStyle(
-    const SystemUiOverlayStyle(
-      statusBarColor: Colors.transparent,
-      statusBarIconBrightness: Brightness.light,
-      systemNavigationBarColor: Color(0xFF090C12),
-      systemNavigationBarIconBrightness: Brightness.light,
-    ),
-  );
+  SystemChrome.setSystemUIOverlayStyle(AppTheme.systemOverlay);
 
   // Initialize auth service (checks for existing session)
   await AuthService.instance.init();
@@ -46,17 +40,7 @@ class AiFitnessTrackerApp extends StatelessWidget {
       child: MaterialApp(
         title: 'AI Fitness Tracker',
         debugShowCheckedModeBanner: false,
-        theme: ThemeData(
-          brightness: Brightness.dark,
-          scaffoldBackgroundColor: const Color(0xFF090C12),
-          colorScheme: const ColorScheme.dark(
-            primary: Color(0xFF00E5FF),
-            secondary: Color(0xFF76FF03),
-            surface: Color(0xFF131824),
-            background: Color(0xFF090C12),
-          ),
-          useMaterial3: true,
-        ),
+        theme: AppTheme.dark,
         // AuthScreen is the initial route. On success it pushes '/transition'.
         initialRoute: '/auth',
         routes: {
@@ -84,93 +68,57 @@ class _MainShellState extends State<MainShell> {
 
   static const int _chatTabIndex = 4;
 
-  final List<Widget> _screens = const [
-    HomeScreen(),
-    HistoryScreen(),
-    NutritionScreen(),
-    ScheduleScreen(),
-    ChatScreen(),
+  static const List<_NavItem> _navItems = [
+    _NavItem(Icons.home_rounded, 'Home'),
+    _NavItem(Icons.insights_rounded, 'Progress'),
+    _NavItem(Icons.restaurant_rounded, 'Nutrition'),
+    _NavItem(Icons.calendar_month_rounded, 'Plan'),
+    _NavItem(Icons.auto_awesome_rounded, 'Coach'),
   ];
+
+  late final List<Widget> _screens = [
+    HomeScreen(onNavigate: _selectTab),
+    const HistoryScreen(),
+    const NutritionScreen(),
+    const ScheduleScreen(),
+    const ChatScreen(),
+  ];
+
+  void _selectTab(int index) {
+    if (index == _currentIndex) return;
+    HapticFeedback.selectionClick();
+    setState(() => _currentIndex = index);
+  }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-
     return Stack(
       children: [
         Scaffold(
-          backgroundColor: theme.scaffoldBackgroundColor,
+          backgroundColor: AppColors.background,
           body: IndexedStack(
             index: _currentIndex,
             children: _screens,
           ),
           bottomNavigationBar: Container(
-            decoration: BoxDecoration(
-              color: colorScheme.surface,
-              border: Border(
-                top: BorderSide(color: theme.dividerColor, width: 0.8),
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withOpacity(0.4),
-                  blurRadius: 10,
-                  offset: const Offset(0, -2),
-                ),
-              ],
+            decoration: const BoxDecoration(
+              color: AppColors.background,
+              border: Border(top: BorderSide(color: AppColors.border)),
             ),
             child: SafeArea(
+              top: false,
               child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 4.0, vertical: 4.0),
-                child: BottomNavigationBar(
-                  currentIndex: _currentIndex,
-                  onTap: (index) {
-                    HapticFeedback.selectionClick();
-                    setState(() {
-                      _currentIndex = index;
-                    });
-                  },
-                  type: BottomNavigationBarType.fixed,
-                  backgroundColor: Colors.transparent,
-                  selectedItemColor: colorScheme.primary,
-                  unselectedItemColor: colorScheme.onSurface.withOpacity(0.45),
-                  selectedFontSize: 11,
-                  unselectedFontSize: 11,
-                  selectedLabelStyle:
-                      const TextStyle(fontWeight: FontWeight.bold),
-                  elevation: 0,
-                  items: [
-                    BottomNavigationBarItem(
-                      icon: const Icon(Icons.dashboard_rounded),
-                      activeIcon: Icon(Icons.dashboard_rounded,
-                          color: colorScheme.primary),
-                      label: 'Home',
-                    ),
-                    BottomNavigationBarItem(
-                      icon: const Icon(Icons.bar_chart_rounded),
-                      activeIcon: Icon(Icons.bar_chart_rounded,
-                          color: colorScheme.primary),
-                      label: 'Analytics',
-                    ),
-                    BottomNavigationBarItem(
-                      icon: const Icon(Icons.restaurant_menu_rounded),
-                      activeIcon: Icon(Icons.restaurant_menu_rounded,
-                          color: colorScheme.primary),
-                      label: 'Nutrition',
-                    ),
-                    BottomNavigationBarItem(
-                      icon: const Icon(Icons.calendar_month_rounded),
-                      activeIcon: Icon(Icons.calendar_month_rounded,
-                          color: colorScheme.primary),
-                      label: 'Schedule',
-                    ),
-                    BottomNavigationBarItem(
-                      icon: const Icon(Icons.psychology_rounded),
-                      activeIcon: Icon(Icons.psychology_rounded,
-                          color: colorScheme.primary),
-                      label: 'AI Coach',
-                    ),
+                padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+                child: Row(
+                  children: [
+                    for (var i = 0; i < _navItems.length; i++)
+                      Expanded(
+                        child: _NavButton(
+                          item: _navItems[i],
+                          selected: i == _currentIndex,
+                          onTap: () => _selectTab(i),
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -179,6 +127,67 @@ class _MainShellState extends State<MainShell> {
         ),
         if (_currentIndex != _chatTabIndex) const FloatingChatHead(),
       ],
+    );
+  }
+}
+
+class _NavItem {
+  final IconData icon;
+  final String label;
+  const _NavItem(this.icon, this.label);
+}
+
+/// Bottom-nav entry: the active tab gets a lime pill behind its icon.
+class _NavButton extends StatelessWidget {
+  final _NavItem item;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _NavButton({
+    required this.item,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: item.label,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+              width: selected ? 52 : 40,
+              height: 32,
+              decoration: BoxDecoration(
+                color: selected ? AppColors.lime : Colors.transparent,
+                borderRadius: BorderRadius.circular(AppRadii.pill),
+              ),
+              child: Icon(
+                item.icon,
+                size: 22,
+                color: selected ? AppColors.onLime : AppColors.textMuted,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              item.label,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                color: selected ? AppColors.textPrimary : AppColors.textMuted,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/theme/app_theme.dart';
 import '../features/chat/chat_screen.dart';
 
 /// Movable/draggable floating AI Coach chat head overlay.
@@ -23,7 +24,6 @@ class _FloatingChatHeadState extends State<FloatingChatHead> {
     if (_isModalOpen) return;
     _isModalOpen = true;
 
-    final theme = Theme.of(context);
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -36,13 +36,13 @@ class _FloatingChatHeadState extends State<FloatingChatHead> {
           expand: false,
           builder: (_, scrollController) {
             return Container(
-              decoration: BoxDecoration(
-                color: theme.scaffoldBackgroundColor,
-                borderRadius: const BorderRadius.vertical(
-                  top: Radius.circular(24),
+              decoration: const BoxDecoration(
+                color: AppColors.background,
+                borderRadius: BorderRadius.vertical(
+                  top: Radius.circular(28),
                 ),
                 border: Border(
-                  top: BorderSide(color: theme.dividerColor),
+                  top: BorderSide(color: AppColors.border),
                 ),
               ),
               child: CoachChatView(
@@ -63,8 +63,6 @@ class _FloatingChatHeadState extends State<FloatingChatHead> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
     final media = MediaQuery.of(context);
     final padding = media.padding;
 
@@ -95,23 +93,20 @@ class _FloatingChatHeadState extends State<FloatingChatHead> {
             height: _headSize,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              gradient: LinearGradient(
-                colors: [colorScheme.primary, colorScheme.secondary],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
+              color: AppColors.lime,
+              border: Border.all(color: AppColors.background, width: 3),
               boxShadow: [
                 BoxShadow(
-                  color: colorScheme.primary.withOpacity(0.35),
-                  blurRadius: 14,
+                  color: AppColors.limeTint(0.4),
+                  blurRadius: 18,
                   offset: const Offset(0, 4),
                 ),
               ],
             ),
-            child: Icon(
-              Icons.psychology_rounded,
-              color: colorScheme.onPrimary,
-              size: 28,
+            child: const Icon(
+              Icons.auto_awesome_rounded,
+              color: AppColors.onLime,
+              size: 26,
             ),
           ),
         ),

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../../core/theme/app_theme.dart';
+import '../../../core/theme/ui_kit.dart';
 import '../services/auth_service.dart';
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -8,9 +10,7 @@ import '../services/auth_service.dart';
 
 /// Full-screen Login / Sign-Up screen.
 ///
-/// UI matches the app's dark-neon design system:
-///   background  #090C12  |  primary   #00E5FF (cyan)
-///   surface     #131824  |  secondary #76FF03 (green)
+/// Styled with the shared lime-on-graphite theme ([AppColors], [AppTheme]).
 ///
 /// Auth logic is intentionally thin: button presses are delegated to
 /// [AuthService], which communicates directly with the FastAPI backend.
@@ -129,56 +129,108 @@ class _AuthScreenState extends State<AuthScreen>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFF090C12),
-      body: SafeArea(
-        child: FadeTransition(
-          opacity: _fadeAnim,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 28.0, vertical: 24.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const SizedBox(height: 32),
+      backgroundColor: AppColors.background,
+      body: Stack(
+        children: [
+          // Abstract lime backdrop in place of photography.
+          const Positioned.fill(
+            child: LimeGlowBackdrop(center: Alignment(0.95, -0.85), streaks: false),
+          ),
+          Positioned(
+            right: -40,
+            top: 70,
+            child: Transform.rotate(
+              angle: -0.5,
+              child: Icon(
+                Icons.fitness_center_rounded,
+                size: 220,
+                color: AppColors.lime.withValues(alpha: 0.06),
+              ),
+            ),
+          ),
+          SafeArea(
+            child: FadeTransition(
+              opacity: _fadeAnim,
+              child: SingleChildScrollView(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 24.0, vertical: 20.0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // ── Brand ───────────────────────────────────────────────
+                    const Align(
+                      alignment: Alignment.centerLeft,
+                      child: BrandLockup(),
+                    ),
 
-                // ── Logo & Title ───────────────────────────────────────────
-                _Logo(),
+                    const SizedBox(height: 44),
 
-                const SizedBox(height: 40),
+                    // ── Hero headline ───────────────────────────────────────
+                    const Text(
+                      'Train Smarter.',
+                      style: TextStyle(
+                        color: AppColors.textPrimary,
+                        fontSize: 38,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: -1.2,
+                        height: 1.05,
+                      ),
+                    ),
+                    const Text(
+                      'Move Better.',
+                      style: TextStyle(
+                        color: AppColors.lime,
+                        fontSize: 38,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: -1.2,
+                        height: 1.1,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Real-time form tracking, smart nutrition and an AI coach '
+                      'that knows your progress.',
+                      style: TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 15,
+                        height: 1.45,
+                      ),
+                    ),
 
-                // ── Mode Header ───────────────────────────────────────────
-                Text(
-                  _isLoginMode ? 'Welcome Back' : 'Create Account',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 26,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: 0.5,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  _isLoginMode
-                      ? 'Log in to continue your fitness journey'
-                      : 'Start tracking your workouts today',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.white38, fontSize: 14),
-                ),
+                    const SizedBox(height: 32),
 
-                const SizedBox(height: 36),
+                    // ── Mode header ─────────────────────────────────────────
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 220),
+                      layoutBuilder: (current, previous) => Stack(
+                        alignment: Alignment.centerLeft,
+                        children: [...previous, if (current != null) current],
+                      ),
+                      child: Text(
+                        _isLoginMode ? 'Welcome back' : 'Create your account',
+                        key: ValueKey(_isLoginMode),
+                        style: const TextStyle(
+                          color: AppColors.textPrimary,
+                          fontSize: 20,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.3,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
 
-                // ── Google Button ─────────────────────────────────────────
-                _GoogleButton(
-                  isLoading: _isLoading,
-                  onTap: _continueWithGoogle,
-                ),
+                    // ── Google Button ───────────────────────────────────────
+                    _GoogleButton(
+                      isLoading: _isLoading,
+                      onTap: _continueWithGoogle,
+                    ),
 
-                const SizedBox(height: 20),
+                    const SizedBox(height: 18),
 
-                // ── Divider ───────────────────────────────────────────────
-                _OrDivider(),
+                    // ── Divider ─────────────────────────────────────────────
+                    _OrDivider(),
 
-                const SizedBox(height: 20),
+                    const SizedBox(height: 18),
 
                 // ── Local Account Form ────────────────────────────────────
                 Form(
@@ -213,7 +265,7 @@ class _AuthScreenState extends State<AuthScreen>
                             _obscurePassword
                                 ? Icons.visibility_off_outlined
                                 : Icons.visibility_outlined,
-                            color: Colors.white38,
+                            color: AppColors.textSecondary,
                             size: 20,
                           ),
                           onPressed: () => setState(
@@ -237,13 +289,14 @@ class _AuthScreenState extends State<AuthScreen>
                 const SizedBox(height: 18),
 
                 // ── Primary Submit Button ─────────────────────────────────
-                _PrimaryButton(
-                  label: _isLoginMode ? 'Log In' : 'Sign Up',
+                PrimaryButton(
+                  label: _isLoginMode ? 'Log In' : 'Get Started',
+                  trailingIcon: Icons.arrow_forward_rounded,
                   isLoading: _isLoading,
-                  onTap: _submitLocalAuth,
+                  onPressed: _submitLocalAuth,
                 ),
 
-                const SizedBox(height: 24),
+                const SizedBox(height: 22),
 
                 // ── Mode Toggle Link ──────────────────────────────────────
                 Row(
@@ -252,18 +305,18 @@ class _AuthScreenState extends State<AuthScreen>
                     Text(
                       _isLoginMode
                           ? "Don't have an account? "
-                          : 'Already have an account? ',
+                          : 'Already a member? ',
                       style: const TextStyle(
-                          color: Colors.white38, fontSize: 13.5),
+                          color: AppColors.textSecondary, fontSize: 14),
                     ),
                     GestureDetector(
                       onTap: _isLoading ? null : _toggleMode,
                       child: Text(
-                        _isLoginMode ? 'Sign Up' : 'Log In',
+                        _isLoginMode ? 'Sign up' : 'Log in',
                         style: const TextStyle(
-                          color: Color(0xFF00E5FF),
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.bold,
+                          color: AppColors.lime,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
                     ),
@@ -272,37 +325,27 @@ class _AuthScreenState extends State<AuthScreen>
 
                 const SizedBox(height: 20),
 
-                // ── Backend Note (dev-only transparency) ──────────────────
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.04),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: Colors.white12),
-                  ),
-                  child: Row(
-                    children: const [
-                      Icon(Icons.info_outline_rounded,
-                          size: 14, color: Colors.white38),
-                      SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Connected to FastAPI backend. JWT stored securely on device.',
-                          style: TextStyle(
-                              color: Colors.white38,
-                              fontSize: 11,
-                              fontStyle: FontStyle.italic),
-                        ),
-                      ),
-                    ],
-                  ),
+                // ── Security note ─────────────────────────────────────────
+                const Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.lock_outline_rounded,
+                        size: 13, color: AppColors.textMuted),
+                    SizedBox(width: 6),
+                    Text(
+                      'Your session is stored securely on this device',
+                      style: TextStyle(color: AppColors.textMuted, fontSize: 11.5),
+                    ),
+                  ],
                 ),
 
-                const SizedBox(height: 16),
-              ],
+                const SizedBox(height: 12),
+                  ],
+                ),
+              ),
             ),
           ),
-        ),
+        ],
       ),
     );
   }
@@ -312,53 +355,6 @@ class _AuthScreenState extends State<AuthScreen>
 // Sub-Widgets (private, scoped to this file)
 // ──────────────────────────────────────────────────────────────────────────────
 
-class _Logo extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Hero(
-          tag: 'app_brand_logo',
-          child: Container(
-            width: 72,
-            height: 72,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: const LinearGradient(
-                colors: [Color(0xFF00E5FF), Color(0xFF76FF03)],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: const Color(0xFF00E5FF).withOpacity(0.35),
-                  blurRadius: 24,
-                  spreadRadius: 2,
-                ),
-              ],
-            ),
-            child: const Icon(
-              Icons.fitness_center_rounded,
-              color: Colors.black,
-              size: 36,
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        const Text(
-          'AI FITNESS COACH',
-          style: TextStyle(
-            color: Color(0xFF00E5FF),
-            fontSize: 13,
-            fontWeight: FontWeight.w900,
-            letterSpacing: 3,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
 class _GoogleButton extends StatelessWidget {
   final bool isLoading;
   final VoidCallback onTap;
@@ -367,42 +363,32 @@ class _GoogleButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: isLoading ? null : onTap,
-      child: AnimatedOpacity(
-        opacity: isLoading ? 0.5 : 1.0,
-        duration: const Duration(milliseconds: 200),
-        child: Container(
-          height: 54,
-          decoration: BoxDecoration(
-            color: const Color(0xFF131824),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: Colors.white12, width: 1.2),
+    return OutlinedButton(
+      onPressed: isLoading ? null : onTap,
+      style: OutlinedButton.styleFrom(
+        backgroundColor: AppColors.surface,
+        disabledForegroundColor: AppColors.textMuted,
+      ),
+      child: const Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          // Google "G" drawn as text, so no image asset is needed.
+          Text(
+            'G',
+            style: TextStyle(
+              fontWeight: FontWeight.w900,
+              fontSize: 19,
+              color: Color(0xFF4285F4),
+            ),
           ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              // Google "G" icon using colored text — no asset needed
-              const Text(
-                'G',
-                style: TextStyle(
-                  fontWeight: FontWeight.w900,
-                  fontSize: 20,
-                  color: Color(0xFF4285F4),
-                ),
-              ),
-              const SizedBox(width: 10),
-              const Text(
-                'Continue with Google',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
+          SizedBox(width: 10),
+          Flexible(
+            child: Text(
+              'Continue with Google',
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
-        ),
+        ],
       ),
     );
   }
@@ -411,23 +397,21 @@ class _GoogleButton extends StatelessWidget {
 class _OrDivider extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
-    return Row(
+    return const Row(
       children: [
-        Expanded(
-            child: Divider(color: Colors.white.withOpacity(0.1), height: 1)),
+        Expanded(child: Divider(color: AppColors.border, height: 1)),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14),
+          padding: EdgeInsets.symmetric(horizontal: 14),
           child: Text(
-            'OR',
+            'or use email',
             style: TextStyle(
-                color: Colors.white.withOpacity(0.3),
-                fontSize: 11,
-                fontWeight: FontWeight.bold,
-                letterSpacing: 1.5),
+              color: AppColors.textMuted,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ),
           ),
         ),
-        Expanded(
-            child: Divider(color: Colors.white.withOpacity(0.1), height: 1)),
+        Expanded(child: Divider(color: AppColors.border, height: 1)),
       ],
     );
   }
@@ -456,111 +440,18 @@ class _InputField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Colours, borders and fill come from AppTheme.inputDecorationTheme.
     return TextFormField(
       controller: controller,
       obscureText: obscure,
       enabled: enabled,
       validator: validator,
       keyboardType: keyboardType,
-      style: const TextStyle(color: Colors.white, fontSize: 15),
-      cursorColor: const Color(0xFF00E5FF),
+      style: const TextStyle(color: AppColors.textPrimary, fontSize: 15),
       decoration: InputDecoration(
         labelText: label,
-        labelStyle: const TextStyle(color: Colors.white38, fontSize: 14),
-        prefixIcon: Icon(icon, color: Colors.white38, size: 20),
+        prefixIcon: Icon(icon, size: 20),
         suffixIcon: suffixIcon,
-        filled: true,
-        fillColor: const Color(0xFF131824),
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: Colors.white12, width: 1.2),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide:
-              const BorderSide(color: Color(0xFF00E5FF), width: 1.5),
-        ),
-        errorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide:
-              const BorderSide(color: Color(0xFFFF5252), width: 1.2),
-        ),
-        focusedErrorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide:
-              const BorderSide(color: Color(0xFFFF5252), width: 1.5),
-        ),
-        errorStyle: const TextStyle(color: Color(0xFFFF5252), fontSize: 11),
-        disabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide:
-              BorderSide(color: Colors.white.withOpacity(0.06), width: 1.0),
-        ),
-      ),
-    );
-  }
-}
-
-class _PrimaryButton extends StatelessWidget {
-  final String label;
-  final bool isLoading;
-  final VoidCallback onTap;
-
-  const _PrimaryButton({
-    required this.label,
-    required this.isLoading,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: isLoading ? null : onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        height: 54,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(14),
-          gradient: isLoading
-              ? const LinearGradient(
-                  colors: [Color(0xFF005A69), Color(0xFF2A5900)])
-              : const LinearGradient(
-                  colors: [Color(0xFF00E5FF), Color(0xFF76FF03)],
-                  begin: Alignment.centerLeft,
-                  end: Alignment.centerRight,
-                ),
-          boxShadow: isLoading
-              ? []
-              : [
-                  BoxShadow(
-                    color: const Color(0xFF00E5FF).withOpacity(0.3),
-                    blurRadius: 16,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
-        ),
-        child: Center(
-          child: isLoading
-              ? const SizedBox(
-                  width: 22,
-                  height: 22,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2.5,
-                    color: Colors.white,
-                  ),
-                )
-              : Text(
-                  label,
-                  style: const TextStyle(
-                    color: Colors.black,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: 0.5,
-                  ),
-                ),
-        ),
       ),
     );
   }
@@ -574,24 +465,25 @@ class _ErrorBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       key: ValueKey(message),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
-        color: const Color(0xFFFF5252).withOpacity(0.12),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: const Color(0xFFFF5252).withOpacity(0.5)),
+        color: AppColors.danger.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(AppRadii.small),
+        border: Border.all(color: AppColors.danger.withValues(alpha: 0.45)),
       ),
       child: Row(
         children: [
           const Icon(Icons.error_outline_rounded,
-              size: 16, color: Color(0xFFFF5252)),
+              size: 17, color: AppColors.danger),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
               message,
               style: const TextStyle(
-                  color: Color(0xFFFF5252),
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600),
+                color: AppColors.danger,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
         ],
@@ -599,4 +491,3 @@ class _ErrorBanner extends StatelessWidget {
     );
   }
 }
-

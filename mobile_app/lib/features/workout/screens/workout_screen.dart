@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
+import '../../../core/theme/app_theme.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/utils/camera_utils.dart';
@@ -341,7 +342,7 @@ class _WorkoutScreenState extends State<WorkoutScreen>
       final shouldExit = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          backgroundColor: const Color(0xFF141824),
+          backgroundColor: AppColors.surface,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
           title: const Text('End Current Set?',
               style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
@@ -356,7 +357,7 @@ class _WorkoutScreenState extends State<WorkoutScreen>
             ),
             ElevatedButton(
               style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF00E5FF),
+                backgroundColor: AppColors.lime,
                 foregroundColor: Colors.black,
               ),
               onPressed: () {
@@ -415,7 +416,7 @@ class _WorkoutScreenState extends State<WorkoutScreen>
                 Text(
                   _errorMessage!,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.redAccent, fontSize: 16),
+                  style: const TextStyle(color: AppColors.danger, fontSize: 16),
                 ),
                 const SizedBox(height: 16),
                 ElevatedButton(
@@ -436,7 +437,7 @@ class _WorkoutScreenState extends State<WorkoutScreen>
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const CircularProgressIndicator(color: Color(0xFF00E5FF)),
+              const CircularProgressIndicator(color: AppColors.lime),
               const SizedBox(height: 16),
               const Text(
                 'Starting Vision Camera...',
@@ -546,7 +547,7 @@ class _WorkoutScreenState extends State<WorkoutScreen>
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                     decoration: BoxDecoration(
-                      color: Colors.black.withOpacity(0.70),
+                      color: Colors.black.withValues(alpha: 0.70),
                       borderRadius: BorderRadius.circular(20),
                       border: Border.all(color: Colors.white24),
                     ),
@@ -580,17 +581,17 @@ class _WorkoutScreenState extends State<WorkoutScreen>
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
                     decoration: BoxDecoration(
-                      color: Colors.black.withOpacity(0.70),
+                      color: Colors.black.withValues(alpha: 0.70),
                       borderRadius: BorderRadius.circular(16),
                       border: Border.all(
                         color: _isMirrored
-                            ? const Color(0xFF00E5FF)
+                            ? AppColors.lime
                             : Colors.white24,
                         width: 1.0,
                       ),
                       boxShadow: [
                         BoxShadow(
-                          color: Colors.black.withOpacity(0.5),
+                          color: Colors.black.withValues(alpha: 0.5),
                           blurRadius: 6,
                         ),
                       ],
@@ -602,7 +603,7 @@ class _WorkoutScreenState extends State<WorkoutScreen>
                           _isMirrored ? Icons.flip : Icons.flip_outlined,
                           size: 13,
                           color: _isMirrored
-                              ? const Color(0xFF00E5FF)
+                              ? AppColors.lime
                               : Colors.white60,
                         ),
                         const SizedBox(width: 4),
@@ -610,7 +611,7 @@ class _WorkoutScreenState extends State<WorkoutScreen>
                           _isMirrored ? 'MIRROR: ON' : 'MIRROR: OFF',
                           style: TextStyle(
                             color: _isMirrored
-                                ? const Color(0xFF00E5FF)
+                                ? AppColors.lime
                                 : Colors.white60,
                             fontSize: 9,
                             fontWeight: FontWeight.bold,
@@ -636,13 +637,13 @@ class _WorkoutScreenState extends State<WorkoutScreen>
                     padding: const EdgeInsets.symmetric(
                         horizontal: 14, vertical: 8),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF1E1E1E).withOpacity(0.95),
+                      color: AppColors.surface.withValues(alpha: 0.95),
                       borderRadius: BorderRadius.circular(14),
                       border: Border.all(
-                          color: const Color(0xFF00E5FF).withOpacity(0.6)),
+                          color: AppColors.lime.withValues(alpha: 0.6)),
                       boxShadow: [
                         BoxShadow(
-                          color: Colors.black.withOpacity(0.6),
+                          color: Colors.black.withValues(alpha: 0.6),
                           blurRadius: 10,
                         ),
                       ],
@@ -702,7 +703,7 @@ class _WorkoutScreenState extends State<WorkoutScreen>
             if (_isCountingDown)
               Positioned.fill(
                 child: Container(
-                  color: Colors.black.withOpacity(0.75),
+                  color: Colors.black.withValues(alpha: 0.75),
                   child: Center(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
@@ -711,7 +712,7 @@ class _WorkoutScreenState extends State<WorkoutScreen>
                           exercises[_selectedExerciseKey]?.name.toUpperCase() ??
                               'WORKOUT',
                           style: const TextStyle(
-                            color: Color(0xFF00E5FF),
+                            color: AppColors.lime,
                             fontSize: 16,
                             fontWeight: FontWeight.bold,
                             letterSpacing: 2.0,
@@ -724,10 +725,10 @@ class _WorkoutScreenState extends State<WorkoutScreen>
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
                             border: Border.all(
-                                color: const Color(0xFF00E5FF), width: 3),
+                                color: AppColors.lime, width: 3),
                             boxShadow: [
                               BoxShadow(
-                                color: const Color(0xFF00E5FF).withOpacity(0.35),
+                                color: AppColors.lime.withValues(alpha: 0.35),
                                 blurRadius: 20,
                               ),
                             ],

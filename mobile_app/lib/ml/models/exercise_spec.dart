@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../core/theme/app_theme.dart';
+
 /// Form check callback signature: takes all detected joints and the active body side,
 /// and returns a warning message string or null if the form is correct.
 typedef FormCheckFn = String? Function(Map<String, dynamic> joints, String side);
@@ -26,31 +28,22 @@ extension ExerciseCategoryExtension on ExerciseCategory {
     }
   }
 
+  // Abstract icons only (no human figures), matching the app's style guide.
   IconData get icon {
     switch (this) {
       case ExerciseCategory.strength:
-        return Icons.fitness_center;
+        return Icons.fitness_center_rounded;
       case ExerciseCategory.legs:
-        return Icons.directions_walk;
+        return Icons.stairs_rounded;
       case ExerciseCategory.cardio:
-        return Icons.bolt;
+        return Icons.monitor_heart_rounded;
       case ExerciseCategory.core:
-        return Icons.shield;
+        return Icons.adjust_rounded;
     }
   }
 
-  Color get color {
-    switch (this) {
-      case ExerciseCategory.strength:
-        return const Color(0xFF00E5FF); // Neon Cyan
-      case ExerciseCategory.legs:
-        return const Color(0xFF76FF03); // Neon Green
-      case ExerciseCategory.cardio:
-        return const Color(0xFFFF5252); // Neon Red/Orange
-      case ExerciseCategory.core:
-        return const Color(0xFFFFD600); // Neon Amber
-    }
-  }
+  /// Every category uses the single brand accent so the UI stays consistent.
+  Color get color => AppColors.lime;
 }
 
 /// Dataclass defining the constraints, angles, rules, and UI metadata for an exercise.

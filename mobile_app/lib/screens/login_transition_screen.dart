@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../core/theme/app_theme.dart';
+import '../core/theme/ui_kit.dart';
+
 /// Seamless post-login transition screen.
 ///
 /// The app logo starts centered at full size, then smoothly flows and shrinks
@@ -44,12 +47,8 @@ class _LoginTransitionScreenState extends State<LoginTransitionScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-    final textTheme = theme.textTheme;
-
     return Scaffold(
-      backgroundColor: theme.scaffoldBackgroundColor,
+      backgroundColor: AppColors.background,
       body: Stack(
         children: [
           // Main app UI fading in simultaneously as the logo moves to corner.
@@ -96,45 +95,19 @@ class _LoginTransitionScreenState extends State<LoginTransitionScreen> {
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Hero(
+                            const Hero(
                               tag: 'app_brand_logo',
-                              child: Container(
-                                width: 88,
-                                height: 88,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  gradient: LinearGradient(
-                                    colors: [
-                                      colorScheme.primary,
-                                      colorScheme.secondary,
-                                    ],
-                                    begin: Alignment.topLeft,
-                                    end: Alignment.bottomRight,
-                                  ),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color:
-                                          colorScheme.primary.withOpacity(0.35),
-                                      blurRadius: 24,
-                                      spreadRadius: 2,
-                                    ),
-                                  ],
-                                ),
-                                child: Icon(
-                                  Icons.fitness_center_rounded,
-                                  color: colorScheme.onPrimary,
-                                  size: 42,
-                                ),
-                              ),
+                              child: BrandMark(size: 88, glow: true),
                             ),
                             const SizedBox(height: 12),
                             AnimatedOpacity(
                               opacity: _animateToCorner ? 0.0 : 1.0,
                               duration: const Duration(milliseconds: 250),
-                              child: Text(
+                              child: const Text(
                                 'AI FITNESS COACH',
-                                style: textTheme.labelLarge?.copyWith(
-                                  color: colorScheme.primary,
+                                style: TextStyle(
+                                  color: AppColors.lime,
+                                  fontSize: 14,
                                   fontWeight: FontWeight.w900,
                                   letterSpacing: 3,
                                 ),

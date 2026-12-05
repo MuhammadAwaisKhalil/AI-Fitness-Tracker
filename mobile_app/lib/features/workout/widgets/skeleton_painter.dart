@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/theme/app_theme.dart';
 
 /// CustomPainter to render the detected pose skeleton on top of the live camera view.
 /// Replicates `draw_landmarks` from MediaPipe / OpenCV in Flutter.
@@ -52,14 +53,14 @@ class SkeletonPainter extends CustomPainter {
 
     // Paint for skeletal bones
     final Paint linePaint = Paint()
-      ..color = const Color(0xFF00E5FF).withOpacity(0.85)
+      ..color = AppColors.lime.withValues(alpha: 0.85)
       ..strokeWidth = 3.5
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round;
 
     // Paint for joint markers
     final Paint jointPaint = Paint()
-      ..color = const Color(0xFF76FF03)
+      ..color = AppColors.lime
       ..style = PaintingStyle.fill;
 
     final Paint jointBorderPaint = Paint()

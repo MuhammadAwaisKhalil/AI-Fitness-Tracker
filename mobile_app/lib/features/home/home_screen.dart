@@ -1,25 +1,37 @@
 import 'package:flutter/material.dart';
+
 import '../../core/storage/local_database.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/theme/ui_kit.dart';
 import '../../ml/form_rules.dart';
 import '../../ml/models/exercise_spec.dart';
+import '../auth/services/auth_service.dart';
 import '../workout/screens/workout_screen.dart';
 
-/// Premium home dashboard and workout hub.
-/// Allows athletes to review stats, select workout categories, and launch the
-/// AI camera tracker only when they are ready to train.
+/// Home dashboard and workout hub.
+///
+/// Shows weekly progress, quick actions into the other tabs, lifetime stats
+/// and the exercise catalog that launches the AI camera tracker.
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({Key? key}) : super(key: key);
+  /// Switches the main shell to another tab (1 Progress, 2 Nutrition,
+  /// 3 Plan, 4 Coach). Optional so the screen still works on its own.
+  final ValueChanged<int>? onNavigate;
+
+  const HomeScreen({Key? key, this.onNavigate}) : super(key: key);
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
 class _HomeScreenState extends State<HomeScreen> {
+  /// Sessions per week that count as 100 % on the progress ring.
+  static const int _weeklyGoal = 5;
+
   ExerciseCategory? _filterCategory; // null = All
   int _totalReps = 0;
   double _totalCalories = 0.0;
   double _avgForm = 0.0;
-  bool _isLoadingStats = true;
+  List<WorkoutSession> _sessions = const [];
 
   @override
   void initState() {
@@ -31,13 +43,14 @@ class _HomeScreenState extends State<HomeScreen> {
     final reps = await LocalDatabase.instance.getTotalReps();
     final cals = await LocalDatabase.instance.getTotalCaloriesBurned();
     final form = await LocalDatabase.instance.getAverageFormScore();
+    final sessions = await LocalDatabase.instance.getSessions();
 
     if (mounted) {
       setState(() {
         _totalReps = reps;
         _totalCalories = cals;
         _avgForm = form;
-        _isLoadingStats = false;
+        _sessions = sessions;
       });
     }
   }
@@ -52,6 +65,53 @@ class _HomeScreenState extends State<HomeScreen> {
         .then((_) => _loadStats()); // Refresh stats on return
   }
 
+  // ── Derived values (UI only) ──────────────────────────────────────────────
+
+  String get _firstName {
+    final email = AuthService.instance.currentEmail;
+    if (email == null || email.isEmpty) return 'Athlete';
+    final raw = email.split('@').first.split(RegExp(r'[._\-+0-9]')).first;
+    if (raw.isEmpty) return 'Athlete';
+    return raw[0].toUpperCase() + raw.substring(1).toLowerCase();
+  }
+
+  String get _greeting {
+    final h = DateTime.now().hour;
+    if (h < 12) return 'Good morning';
+    if (h < 17) return 'Good afternoon';
+    return 'Good evening';
+  }
+
+  DateTime get _weekStart {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    return today.subtract(Duration(days: today.weekday - 1));
+  }
+
+  List<WorkoutSession> get _thisWeek =>
+      _sessions.where((s) => !s.timestamp.isBefore(_weekStart)).toList();
+
+  /// Which weekdays (Mon = 0) had at least one session this week.
+  Set<int> get _activeDays =>
+      _thisWeek.map((s) => s.timestamp.weekday - 1).toSet();
+
+  int get _streak {
+    final days = _sessions
+        .map((s) => DateTime(s.timestamp.year, s.timestamp.month, s.timestamp.day))
+        .toSet();
+    final now = DateTime.now();
+    var day = DateTime(now.year, now.month, now.day);
+    if (!days.contains(day)) day = day.subtract(const Duration(days: 1));
+    var count = 0;
+    while (days.contains(day)) {
+      count++;
+      day = day.subtract(const Duration(days: 1));
+    }
+    return count;
+  }
+
+  // ── Build ─────────────────────────────────────────────────────────────────
+
   @override
   Widget build(BuildContext context) {
     final filteredExercises = _filterCategory == null
@@ -61,325 +121,37 @@ class _HomeScreenState extends State<HomeScreen> {
             .toList();
 
     return Scaffold(
-      backgroundColor: const Color(0xFF090C12),
+      backgroundColor: AppColors.background,
       body: SafeArea(
         child: RefreshIndicator(
           onRefresh: _loadStats,
-          color: const Color(0xFF00E5FF),
-          backgroundColor: const Color(0xFF141824),
+          color: AppColors.onLime,
+          backgroundColor: AppColors.lime,
           child: ListView(
-            padding: const EdgeInsets.symmetric(horizontal: 18.0, vertical: 14.0),
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
             children: [
-              // 1. TOP HEADER & ATHLETE PROFILE
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF00E5FF).withOpacity(0.15),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                color: const Color(0xFF00E5FF).withOpacity(0.4),
-                              ),
-                            ),
-                            child: const Row(
-                              children: [
-                                Icon(Icons.bolt,
-                                    size: 13, color: Color(0xFF00E5FF)),
-                                SizedBox(width: 4),
-                                Text(
-                                  'AI KINEMATICS ACTIVE',
-                                  style: TextStyle(
-                                    fontSize: 9,
-                                    color: Color(0xFF00E5FF),
-                                    fontWeight: FontWeight.bold,
-                                    letterSpacing: 0.5,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      const Text(
-                        'Welcome Back, Athlete',
-                        style: TextStyle(
-                          fontSize: 22,
-                          fontWeight: FontWeight.w900,
-                          color: Colors.white,
-                          letterSpacing: -0.5,
-                        ),
-                      ),
-                      const Text(
-                        'Select an exercise to begin your tracked session',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Colors.white54,
-                          fontWeight: FontWeight.w400,
-                        ),
-                      ),
-                    ],
-                  ),
-                  // Streak Badge
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF161C2A),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: Colors.white12),
-                    ),
-                    child: const Row(
-                      children: [
-                        Text('🔥', style: TextStyle(fontSize: 16)),
-                        SizedBox(width: 5),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '4 DAYS',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.white,
-                              ),
-                            ),
-                            Text(
-                              'STREAK',
-                              style: TextStyle(
-                                fontSize: 8,
-                                color: Color(0xFFFF9100),
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
+              _buildHeader(),
+              const SizedBox(height: 22),
+              _buildWeeklyProgress(),
+              const SizedBox(height: 26),
+              const SectionHeader(title: 'Quick Actions'),
+              _buildQuickActions(),
+              const SizedBox(height: 26),
+              const SectionHeader(title: 'Activity Summary'),
+              _buildStats(),
+              const SizedBox(height: 26),
+              _buildTrackerHero(),
+              const SizedBox(height: 28),
+              SectionHeader(
+                title: 'Exercise Library',
+                actionLabel: _filterCategory != null ? 'Show all' : null,
+                onAction: () => setState(() => _filterCategory = null),
               ),
-
-              const SizedBox(height: 18),
-
-              // 2. DAILY PERFORMANCE METRIC CARDS
-              Row(
-                children: [
-                  Expanded(
-                    child: _statHeroPill(
-                      label: 'CALORIES',
-                      value: '${_totalCalories.toInt()} kcal',
-                      icon: Icons.local_fire_department,
-                      color: const Color(0xFFFF5252),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: _statHeroPill(
-                      label: 'REPS COMPLETED',
-                      value: '$_totalReps',
-                      icon: Icons.fitness_center,
-                      color: const Color(0xFF76FF03),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: _statHeroPill(
-                      label: 'AVG FORM',
-                      value: '${_avgForm.toInt()}%',
-                      icon: Icons.auto_awesome,
-                      color: const Color(0xFF00E5FF),
-                    ),
-                  ),
-                ],
-              ),
-
-              const SizedBox(height: 20),
-
-              // 3. FEATURED "START AI WORKOUT" HERO BANNER
-              Container(
-                padding: const EdgeInsets.all(18),
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [
-                      Color(0xFF0D2538),
-                      Color(0xFF121E2E),
-                      Color(0xFF161C28),
-                    ],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                  borderRadius: BorderRadius.circular(22),
-                  border: Border.all(
-                    color: const Color(0xFF00E5FF).withOpacity(0.3),
-                    width: 1.2,
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0xFF00E5FF).withOpacity(0.12),
-                      blurRadius: 18,
-                      offset: const Offset(0, 6),
-                    ),
-                  ],
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF00E5FF).withOpacity(0.2),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: const Text(
-                            'AI POSE TRACKER',
-                            style: TextStyle(
-                              color: Color(0xFF00E5FF),
-                              fontSize: 10,
-                              fontWeight: FontWeight.bold,
-                              letterSpacing: 0.8,
-                            ),
-                          ),
-                        ),
-                        const Row(
-                          children: [
-                            Icon(Icons.camera_alt,
-                                size: 14, color: Colors.white60),
-                            SizedBox(width: 4),
-                            Text(
-                              'On-Device Vision',
-                              style: TextStyle(
-                                  color: Colors.white60, fontSize: 11),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    const Text(
-                      'Full-Body Movement Tracking',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    const Text(
-                      'Google ML Kit analyses your biomechanical angles, counts valid reps, and diagnoses form in real time.',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: Colors.white70,
-                        height: 1.35,
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF00E5FF),
-                          foregroundColor: Colors.black,
-                          padding: const EdgeInsets.symmetric(vertical: 13),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          elevation: 6,
-                        ),
-                        onPressed: () => _startWorkout(),
-                        icon: const Icon(Icons.play_arrow_rounded, size: 22),
-                        label: const Text(
-                          'START AI WORKOUT NOW',
-                          style: TextStyle(
-                            fontWeight: FontWeight.w900,
-                            letterSpacing: 0.5,
-                            fontSize: 13,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-              const SizedBox(height: 24),
-
-              // 4. EXERCISE CATEGORIES FILTER PILLS
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text(
-                    'Exercise Catalog',
-                    style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.white,
-                      letterSpacing: -0.3,
-                    ),
-                  ),
-                  if (_filterCategory != null)
-                    GestureDetector(
-                      onTap: () => setState(() => _filterCategory = null),
-                      child: const Text(
-                        'Show All',
-                        style: TextStyle(
-                          color: Color(0xFF00E5FF),
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 12),
-
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    // "All" filter chip
-                    _categoryFilterChip(
-                      label: 'All Workouts',
-                      icon: Icons.grid_view_rounded,
-                      color: const Color(0xFF00E5FF),
-                      isSelected: _filterCategory == null,
-                      onTap: () => setState(() => _filterCategory = null),
-                    ),
-                    ...ExerciseCategory.values.map((cat) {
-                      return _categoryFilterChip(
-                        label: cat.label,
-                        icon: cat.icon,
-                        color: cat.color,
-                        isSelected: _filterCategory == cat,
-                        onTap: () => setState(() => _filterCategory = cat),
-                      );
-                    }).toList(),
-                  ],
-                ),
-              ),
-
+              _buildCategoryChips(),
               const SizedBox(height: 14),
-
-              // 5. EXERCISE CARDS LIST
-              ...filteredExercises.map((entry) {
-                final key = entry.key;
-                final spec = entry.value;
-                return _exerciseCard(key, spec);
-              }).toList(),
-
-              const SizedBox(height: 16),
+              ...filteredExercises.map((e) => _exerciseCard(e.key, e.value)),
+              // Leave room so the floating coach button never covers a card.
+              const SizedBox(height: 56),
             ],
           ),
         ),
@@ -387,40 +159,362 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _statHeroPill({
-    required String label,
-    required String value,
-    required IconData icon,
-    required Color color,
-  }) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
-      decoration: BoxDecoration(
-        color: const Color(0xFF131824),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: color.withOpacity(0.25), width: 1.0),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, size: 16, color: color),
-          const SizedBox(height: 6),
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w900,
-              color: color,
-            ),
-            overflow: TextOverflow.ellipsis,
+  Widget _buildHeader() {
+    return Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _greeting,
+                style: const TextStyle(
+                  color: AppColors.textSecondary,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Hello, $_firstName',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: AppColors.textPrimary,
+                  fontSize: 28,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: -0.8,
+                ),
+              ),
+            ],
           ),
-          Text(
-            label,
-            style: const TextStyle(
-              fontSize: 8.5,
-              color: Colors.white38,
-              fontWeight: FontWeight.bold,
-              letterSpacing: 0.5,
+        ),
+        // Streak badge
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(AppRadii.pill),
+            border: Border.all(color: AppColors.border),
+          ),
+          child: Row(
+            children: [
+              const Icon(Icons.local_fire_department_rounded,
+                  color: AppColors.lime, size: 18),
+              const SizedBox(width: 5),
+              Text(
+                '$_streak',
+                style: const TextStyle(
+                  color: AppColors.textPrimary,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(width: 3),
+              const Text(
+                'day streak',
+                style: TextStyle(color: AppColors.textSecondary, fontSize: 11.5),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildWeeklyProgress() {
+    final week = _thisWeek;
+    final done = week.length;
+    final progress = (done / _weeklyGoal).clamp(0.0, 1.0);
+    final minutes = week.fold<int>(0, (sum, s) => sum + s.durationSeconds) ~/ 60;
+    final kcal = week.fold<double>(0, (sum, s) => sum + s.caloriesBurned);
+    final active = _activeDays;
+    final todayIndex = DateTime.now().weekday - 1;
+    const labels = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+
+    return AppCard(
+      highlight: true,
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      "This Week's Progress",
+                      style: TextStyle(
+                        color: AppColors.textPrimary,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      done >= _weeklyGoal
+                          ? 'Weekly goal smashed. Keep the momentum!'
+                          : '${_weeklyGoal - done} more session${_weeklyGoal - done == 1 ? '' : 's'} to hit your goal',
+                      style: const TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 13,
+                        height: 1.35,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        AppPill(
+                            icon: Icons.timer_outlined, label: '$minutes min'),
+                        AppPill(
+                          icon: Icons.local_fire_department_rounded,
+                          label: '${kcal.toStringAsFixed(0)} kcal',
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 16),
+              ProgressRing(
+                value: progress,
+                size: 104,
+                stroke: 10,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      '${(progress * 100).round()}%',
+                      style: const TextStyle(
+                        color: AppColors.textPrimary,
+                        fontSize: 24,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: -0.6,
+                      ),
+                    ),
+                    Text(
+                      '$done/$_weeklyGoal done',
+                      style: const TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 10.5,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: List.generate(7, (i) {
+              final isActive = active.contains(i);
+              final isToday = i == todayIndex;
+              return Column(
+                children: [
+                  Text(
+                    labels[i],
+                    style: TextStyle(
+                      color: isToday
+                          ? AppColors.textPrimary
+                          : AppColors.textMuted,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: isActive ? AppColors.lime : AppColors.surfaceHigh,
+                      border: isToday && !isActive
+                          ? Border.all(color: AppColors.lime, width: 1.5)
+                          : null,
+                    ),
+                    child: isActive
+                        ? const Icon(Icons.check_rounded,
+                            size: 18, color: AppColors.onLime)
+                        : null,
+                  ),
+                ],
+              );
+            }),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildQuickActions() {
+    final actions = <_QuickAction>[
+      _QuickAction(Icons.photo_camera_rounded, 'Start Workout',
+          'AI form tracking', () => _startWorkout()),
+      _QuickAction(Icons.restaurant_rounded, 'Log Meal', 'Track calories',
+          () => widget.onNavigate?.call(2)),
+      _QuickAction(Icons.calendar_month_rounded, 'Plan Workout',
+          'AI schedule', () => widget.onNavigate?.call(3)),
+      _QuickAction(Icons.auto_awesome_rounded, 'Ask Coach', 'Chat with AI',
+          () => widget.onNavigate?.call(4)),
+    ];
+
+    return GridView.count(
+      crossAxisCount: 2,
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      mainAxisSpacing: 12,
+      crossAxisSpacing: 12,
+      childAspectRatio: 1.55,
+      children: [
+        for (var i = 0; i < actions.length; i++)
+          AppCard(
+            radius: AppRadii.tile + 4,
+            padding: const EdgeInsets.all(14),
+            onTap: actions[i].onTap,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                IconBadge(icon: actions[i].icon, size: 40, filled: i == 0),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      actions[i].title,
+                      style: const TextStyle(
+                        color: AppColors.textPrimary,
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      actions[i].subtitle,
+                      style: const TextStyle(
+                        color: AppColors.textMuted,
+                        fontSize: 11.5,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildStats() {
+    return Row(
+      children: [
+        Expanded(
+          child: StatTile(
+            icon: Icons.local_fire_department_rounded,
+            value: _totalCalories.toStringAsFixed(0),
+            unit: 'kcal',
+            label: 'Calories',
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: StatTile(
+            icon: Icons.repeat_rounded,
+            value: '$_totalReps',
+            unit: 'total',
+            label: 'Reps',
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: StatTile(
+            icon: Icons.verified_rounded,
+            value: '${_avgForm.toInt()}%',
+            unit: 'average',
+            label: 'Form Score',
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTrackerHero() {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(AppRadii.card),
+      child: Stack(
+        children: [
+          const Positioned.fill(
+            child: ColoredBox(color: AppColors.surface),
+          ),
+          const Positioned.fill(
+            child: LimeGlowBackdrop(center: Alignment(1.1, -0.2), intensity: 0.8),
+          ),
+          Container(
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(AppRadii.card),
+              border: Border.all(color: AppColors.border),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const AppPill(
+                  icon: Icons.visibility_rounded,
+                  label: 'ON-DEVICE VISION',
+                ),
+                const SizedBox(height: 14),
+                const Text(
+                  'Real-time Form\nTracking',
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 24,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: -0.6,
+                    height: 1.1,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Your camera counts clean reps, measures joint angles and '
+                  'coaches your form as you move.',
+                  style: TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 13,
+                    height: 1.4,
+                  ),
+                ),
+                const SizedBox(height: 18),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: ElevatedButton(
+                    onPressed: () => _startWorkout(),
+                    style: ElevatedButton.styleFrom(
+                      minimumSize: const Size(0, 50),
+                      padding: const EdgeInsets.fromLTRB(22, 0, 8, 0),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text('Start Workout'),
+                        const SizedBox(width: 12),
+                        Container(
+                          width: 34,
+                          height: 34,
+                          decoration: const BoxDecoration(
+                            color: AppColors.onLime,
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(Icons.play_arrow_rounded,
+                              color: AppColors.lime, size: 22),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ],
@@ -428,42 +522,65 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _categoryFilterChip({
+  Widget _buildCategoryChips() {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          _categoryChip(
+            label: 'All',
+            icon: Icons.grid_view_rounded,
+            isSelected: _filterCategory == null,
+            onTap: () => setState(() => _filterCategory = null),
+          ),
+          ...ExerciseCategory.values.map(
+            (cat) => _categoryChip(
+              label: cat.label,
+              icon: cat.icon,
+              isSelected: _filterCategory == cat,
+              onTap: () => setState(() => _filterCategory = cat),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _categoryChip({
     required String label,
     required IconData icon,
-    required Color color,
     required bool isSelected,
     required VoidCallback onTap,
   }) {
     return Padding(
       padding: const EdgeInsets.only(right: 8.0),
-      child: InkWell(
+      child: GestureDetector(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(16),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 200),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
           decoration: BoxDecoration(
-            color: isSelected
-                ? color.withOpacity(0.22)
-                : const Color(0xFF131824),
-            borderRadius: BorderRadius.circular(16),
+            color: isSelected ? AppColors.lime : AppColors.surface,
+            borderRadius: BorderRadius.circular(AppRadii.pill),
             border: Border.all(
-              color: isSelected ? color : Colors.white12,
-              width: 1.2,
+              color: isSelected ? AppColors.lime : AppColors.border,
             ),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 14, color: isSelected ? color : Colors.white54),
+              Icon(
+                icon,
+                size: 15,
+                color: isSelected ? AppColors.onLime : AppColors.textSecondary,
+              ),
               const SizedBox(width: 6),
               Text(
                 label,
                 style: TextStyle(
-                  color: isSelected ? Colors.white : Colors.white70,
-                  fontSize: 12,
-                  fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                  color: isSelected ? AppColors.onLime : AppColors.textPrimary,
+                  fontSize: 13,
+                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
                 ),
               ),
             ],
@@ -474,138 +591,86 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _exerciseCard(String key, ExerciseSpec spec) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      decoration: BoxDecoration(
-        color: const Color(0xFF121622),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: Colors.white10),
-      ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(18),
-          onTap: () => _startWorkout(exerciseKey: key),
-          child: Padding(
-            padding: const EdgeInsets.all(14.0),
-            child: Row(
-              children: [
-                // Category Icon Badge
-                Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: spec.category.color.withOpacity(0.15),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                        color: spec.category.color.withOpacity(0.4), width: 1),
-                  ),
-                  child: Icon(spec.category.icon,
-                      color: spec.category.color, size: 22),
-                ),
-                const SizedBox(width: 14),
-
-                // Name, Target Muscle & Intensity
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: AppCard(
+        padding: const EdgeInsets.all(14),
+        radius: AppRadii.tile + 4,
+        onTap: () => _startWorkout(exerciseKey: key),
+        child: Row(
+          children: [
+            IconBadge(icon: spec.category.icon, size: 50),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
                     children: [
-                      Row(
-                        children: [
-                          Flexible(
-                            child: Text(
-                              spec.name,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 15,
-                                fontWeight: FontWeight.bold,
-                              ),
-                              overflow: TextOverflow.ellipsis,
-                              maxLines: 1,
-                            ),
+                      Flexible(
+                        child: Text(
+                          spec.name,
+                          style: const TextStyle(
+                            color: AppColors.textPrimary,
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w700,
                           ),
-                          const SizedBox(width: 6),
-                          if (spec.isHoldBased)
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFF00E5FF).withOpacity(0.15),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: const Text(
-                                'HOLD TIMER',
-                                style: TextStyle(
-                                  fontSize: 8,
-                                  color: Color(0xFF00E5FF),
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        spec.targetMuscle,
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: Colors.white60,
+                          overflow: TextOverflow.ellipsis,
+                          maxLines: 1,
                         ),
                       ),
-                      const SizedBox(height: 6),
-                      Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withOpacity(0.06),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(
-                              '${spec.metValue} MET',
-                              style: const TextStyle(
-                                fontSize: 9,
-                                color: Colors.white70,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              spec.setupInstruction,
-                              style: const TextStyle(
-                                fontSize: 10,
-                                color: Colors.white38,
-                                fontStyle: FontStyle.italic,
-                              ),
-                              overflow: TextOverflow.ellipsis,
-                              maxLines: 1,
-                            ),
-                          ),
-                        ],
-                      ),
+                      if (spec.isHoldBased) ...[
+                        const SizedBox(width: 8),
+                        const AppPill(label: 'HOLD'),
+                      ],
                     ],
                   ),
-                ),
-
-                // Start Arrow Button
-                Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    color: spec.category.color.withOpacity(0.15),
-                    shape: BoxShape.circle,
+                  const SizedBox(height: 4),
+                  Text(
+                    '${spec.targetMuscle}  •  ${spec.category.label}  •  ${spec.metValue} MET',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppColors.textSecondary,
+                    ),
                   ),
-                  child: Icon(Icons.play_arrow_rounded,
-                      color: spec.category.color, size: 20),
-                ),
-              ],
+                  const SizedBox(height: 4),
+                  Text(
+                    spec.setupInstruction,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: AppColors.textMuted,
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                    maxLines: 1,
+                  ),
+                ],
+              ),
             ),
-          ),
+            const SizedBox(width: 10),
+            Container(
+              width: 38,
+              height: 38,
+              decoration: const BoxDecoration(
+                color: AppColors.lime,
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(Icons.play_arrow_rounded,
+                  color: AppColors.onLime, size: 22),
+            ),
+          ],
         ),
       ),
     );
   }
+}
+
+class _QuickAction {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  const _QuickAction(this.icon, this.title, this.subtitle, this.onTap);
 }

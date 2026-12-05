@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../ml/models/exercise_spec.dart';
 import '../../../ml/rep_counter.dart';
 
@@ -23,43 +24,43 @@ class HudOverlay extends StatelessWidget {
   }) : super(key: key);
 
   Color _getScoreColor(double score) {
-    if (score >= 85) return const Color(0xFF76FF03);
-    if (score >= 70) return const Color(0xFF00E5FF);
-    return const Color(0xFFFFAB00);
+    if (score >= 85) return AppColors.lime;
+    if (score >= 70) return AppColors.textPrimary;
+    return AppColors.warning;
   }
 
   Color _getFeedbackColor(String feedback) {
     if (feedback.contains('Clean') ||
         feedback.contains('Good') ||
         feedback.contains('Solid')) {
-      return const Color(0xFF00E676);
+      return AppColors.lime;
     } else if (feedback.contains('Ready') || feedback.contains('Begin')) {
-      return const Color(0xFF00E5FF);
+      return AppColors.textPrimary;
     } else if (feedback.contains('Step back') ||
         feedback.contains('sagging') ||
         feedback.contains('lost')) {
-      return const Color(0xFFFF5252);
+      return AppColors.danger;
     } else if (feedback.contains('deeper') ||
         feedback.contains('higher') ||
         feedback.contains('Chest') ||
         feedback.contains('Hips') ||
         feedback.contains('Lockout') ||
         feedback.contains('hands')) {
-      return const Color(0xFFFFB300);
+      return AppColors.warning;
     }
-    return const Color(0xFF40C4FF);
+    return AppColors.info;
   }
 
   Color _getStageColor(String stage) {
     switch (stage) {
       case 'extended':
-        return const Color(0xFF00E676);
+        return AppColors.textPrimary;
       case 'holding':
-        return const Color(0xFF76FF03);
+        return AppColors.lime;
       case 'moving':
-        return const Color(0xFFFFB300);
+        return AppColors.warning;
       case 'break':
-        return const Color(0xFFFF5252);
+        return AppColors.danger;
       case 'waiting':
       default:
         return Colors.white54;
@@ -99,15 +100,15 @@ class HudOverlay extends StatelessWidget {
                     padding:
                         const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                     decoration: BoxDecoration(
-                      color: Colors.black.withOpacity(0.75),
+                      color: Colors.black.withValues(alpha: 0.75),
                       borderRadius: BorderRadius.circular(22),
                       border: Border.all(
-                        color: spec.category.color.withOpacity(0.5),
+                        color: spec.category.color.withValues(alpha: 0.5),
                         width: 1.2,
                       ),
                       boxShadow: [
                         BoxShadow(
-                          color: Colors.black.withOpacity(0.5),
+                          color: Colors.black.withValues(alpha: 0.5),
                           blurRadius: 8,
                         ),
                       ],
@@ -124,8 +125,8 @@ class HudOverlay extends StatelessWidget {
                             '${counter.reps} ${spec.isHoldBased ? 's' : 'reps'}',
                             style: TextStyle(
                               color: spec.isHoldBased
-                                  ? const Color(0xFF00E5FF)
-                                  : const Color(0xFF76FF03),
+                                  ? AppColors.lime
+                                  : AppColors.lime,
                               fontSize: 15,
                               fontWeight: FontWeight.w900,
                             ),
@@ -168,13 +169,13 @@ class HudOverlay extends StatelessWidget {
                   width: 34,
                   height: 34,
                   decoration: BoxDecoration(
-                    color: Colors.black.withOpacity(0.75),
+                    color: Colors.black.withValues(alpha: 0.75),
                     borderRadius: BorderRadius.circular(14),
                     border: Border.all(color: Colors.white24),
                   ),
                   child: const Icon(
                     Icons.unfold_more,
-                    color: Color(0xFF00E5FF),
+                    color: AppColors.lime,
                     size: 18,
                   ),
                 ),
@@ -201,12 +202,12 @@ class HudOverlay extends StatelessWidget {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 10.0),
               decoration: BoxDecoration(
-                color: Colors.black.withOpacity(0.82),
+                color: Colors.black.withValues(alpha: 0.82),
                 borderRadius: BorderRadius.circular(18.0),
                 border: Border.all(color: Colors.white12, width: 1.0),
                 boxShadow: [
                   BoxShadow(
-                    color: Colors.black.withOpacity(0.6),
+                    color: Colors.black.withValues(alpha: 0.6),
                     blurRadius: 14,
                     offset: const Offset(0, 4),
                   ),
@@ -223,7 +224,7 @@ class HudOverlay extends StatelessWidget {
                         padding: const EdgeInsets.symmetric(
                             horizontal: 6, vertical: 3),
                         decoration: BoxDecoration(
-                          color: spec.category.color.withOpacity(0.18),
+                          color: spec.category.color.withValues(alpha: 0.18),
                           borderRadius: BorderRadius.circular(6),
                           border:
                               Border.all(color: spec.category.color, width: 1),
@@ -293,14 +294,14 @@ class HudOverlay extends StatelessWidget {
                         child: Container(
                           padding: const EdgeInsets.all(4),
                           decoration: BoxDecoration(
-                            color: Colors.white.withOpacity(0.08),
+                            color: Colors.white.withValues(alpha: 0.08),
                             borderRadius: BorderRadius.circular(6),
                             border: Border.all(color: Colors.white12),
                           ),
                           child: const Icon(
                             Icons.visibility,
                             size: 15,
-                            color: Color(0xFF00E5FF),
+                            color: AppColors.lime,
                           ),
                         ),
                       ),
@@ -325,8 +326,8 @@ class HudOverlay extends StatelessWidget {
                                 '${counter.reps}',
                                 style: TextStyle(
                                   color: spec.isHoldBased
-                                      ? const Color(0xFF00E5FF)
-                                      : const Color(0xFF76FF03),
+                                      ? AppColors.lime
+                                      : AppColors.lime,
                                   fontSize: 38.0,
                                   fontWeight: FontWeight.w900,
                                   height: 1.0,
@@ -348,7 +349,7 @@ class HudOverlay extends StatelessWidget {
                           Row(
                             children: [
                               const Icon(Icons.local_fire_department,
-                                  size: 12, color: Color(0xFFFF5252)),
+                                  size: 12, color: AppColors.danger),
                               const SizedBox(width: 2),
                               Text(
                                 '${counter.caloriesBurned.toStringAsFixed(1)} kcal',
@@ -368,7 +369,7 @@ class HudOverlay extends StatelessWidget {
                         padding: const EdgeInsets.symmetric(
                             horizontal: 10, vertical: 5),
                         decoration: BoxDecoration(
-                          color: scoreColor.withOpacity(0.15),
+                          color: scoreColor.withValues(alpha: 0.15),
                           borderRadius: BorderRadius.circular(12),
                           border: Border.all(color: scoreColor, width: 1.2),
                         ),
@@ -385,7 +386,7 @@ class HudOverlay extends StatelessWidget {
                             Text(
                               'FORM SCORE',
                               style: TextStyle(
-                                color: scoreColor.withOpacity(0.9),
+                                color: scoreColor.withValues(alpha: 0.9),
                                 fontSize: 8,
                                 fontWeight: FontWeight.bold,
                                 letterSpacing: 0.5,
@@ -421,7 +422,7 @@ class HudOverlay extends StatelessWidget {
                                 horizontal: 6, vertical: 2),
                             decoration: BoxDecoration(
                               color: _getStageColor(counter.stage)
-                                  .withOpacity(0.15),
+                                  .withValues(alpha: 0.15),
                               borderRadius: BorderRadius.circular(6),
                               border: Border.all(
                                 color: _getStageColor(counter.stage),
@@ -464,8 +465,8 @@ class HudOverlay extends StatelessWidget {
                               style: TextStyle(
                                 fontSize: 9,
                                 color: romProgress >= 0.95
-                                    ? const Color(0xFF76FF03)
-                                    : const Color(0xFF00E5FF),
+                                    ? AppColors.lime
+                                    : AppColors.lime,
                                 fontWeight: FontWeight.bold,
                               ),
                             ),
@@ -479,8 +480,8 @@ class HudOverlay extends StatelessWidget {
                             backgroundColor: Colors.white10,
                             valueColor: AlwaysStoppedAnimation<Color>(
                               romProgress >= 0.95
-                                  ? const Color(0xFF76FF03)
-                                  : const Color(0xFF00E5FF),
+                                  ? AppColors.lime
+                                  : AppColors.lime,
                             ),
                             minHeight: 4,
                           ),
@@ -500,12 +501,12 @@ class HudOverlay extends StatelessWidget {
               padding:
                   const EdgeInsets.symmetric(horizontal: 12.0, vertical: 8.0),
               decoration: BoxDecoration(
-                color: _getFeedbackColor(counter.feedback).withOpacity(0.92),
+                color: _getFeedbackColor(counter.feedback).withValues(alpha: 0.92),
                 borderRadius: BorderRadius.circular(12.0),
                 boxShadow: [
                   BoxShadow(
                     color:
-                        _getFeedbackColor(counter.feedback).withOpacity(0.35),
+                        _getFeedbackColor(counter.feedback).withValues(alpha: 0.35),
                     blurRadius: 8,
                     offset: const Offset(0, 3),
                   ),
@@ -536,10 +537,10 @@ class HudOverlay extends StatelessWidget {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF1E1E1E).withOpacity(0.95),
+                  color: AppColors.surface.withValues(alpha: 0.95),
                   borderRadius: BorderRadius.circular(10),
                   border:
-                      Border.all(color: spec.category.color.withOpacity(0.6)),
+                      Border.all(color: spec.category.color.withValues(alpha: 0.6)),
                 ),
                 child: Row(
                   children: [

@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../ml/models/exercise_spec.dart';
 import '../../../ml/rep_counter.dart';
 
@@ -67,12 +68,12 @@ class _MovementSimulationBoxState extends State<MovementSimulationBox>
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           decoration: BoxDecoration(
-            color: Colors.black.withOpacity(0.85),
+            color: Colors.black.withValues(alpha: 0.85),
             borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: const Color(0xFF00E5FF), width: 1.5),
+            border: Border.all(color: AppColors.lime, width: 1.5),
             boxShadow: [
               BoxShadow(
-                color: const Color(0xFF00E5FF).withOpacity(0.3),
+                color: AppColors.lime.withValues(alpha: 0.3),
                 blurRadius: 8,
               ),
             ],
@@ -80,7 +81,7 @@ class _MovementSimulationBoxState extends State<MovementSimulationBox>
           child: const Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.accessibility_new, color: Color(0xFF00E5FF), size: 16),
+              Icon(Icons.accessibility_new, color: AppColors.lime, size: 16),
               SizedBox(width: 6),
               Text(
                 'MOCAP AI',
@@ -101,20 +102,20 @@ class _MovementSimulationBoxState extends State<MovementSimulationBox>
       duration: const Duration(milliseconds: 250),
       curve: Curves.easeOutCubic,
       decoration: BoxDecoration(
-        color: const Color(0xFF0A0E17).withOpacity(0.94),
+        color: AppColors.background.withValues(alpha: 0.94),
         borderRadius: BorderRadius.circular(18),
         border: Border.all(
-          color: spec.category.color.withOpacity(widget.isMaximized ? 0.9 : 0.6),
+          color: spec.category.color.withValues(alpha: widget.isMaximized ? 0.9 : 0.6),
           width: widget.isMaximized ? 2.0 : 1.5,
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.85),
+            color: Colors.black.withValues(alpha: 0.85),
             blurRadius: widget.isMaximized ? 24 : 14,
             offset: const Offset(0, 4),
           ),
           BoxShadow(
-            color: spec.category.color.withOpacity(widget.isMaximized ? 0.35 : 0.2),
+            color: spec.category.color.withValues(alpha: widget.isMaximized ? 0.35 : 0.2),
             blurRadius: widget.isMaximized ? 18 : 10,
           ),
         ],
@@ -152,7 +153,7 @@ class _MovementSimulationBoxState extends State<MovementSimulationBox>
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                 decoration: BoxDecoration(
-                  color: Colors.black.withOpacity(0.70),
+                  color: Colors.black.withValues(alpha: 0.70),
                   border: const Border(
                     bottom: BorderSide(color: Colors.white10),
                   ),
@@ -168,14 +169,14 @@ class _MovementSimulationBoxState extends State<MovementSimulationBox>
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
                             color: hasJoints
-                                ? const Color(0xFF76FF03)
-                                : const Color(0xFFFF5252),
+                                ? AppColors.lime
+                                : AppColors.danger,
                             boxShadow: [
                               BoxShadow(
                                 color: (hasJoints
-                                        ? const Color(0xFF76FF03)
-                                        : const Color(0xFFFF5252))
-                                    .withOpacity(0.8),
+                                        ? AppColors.lime
+                                        : AppColors.danger)
+                                    .withValues(alpha: 0.8),
                                 blurRadius: 4,
                               ),
                             ],
@@ -207,7 +208,7 @@ class _MovementSimulationBoxState extends State<MovementSimulationBox>
                                   ? Icons.close_fullscreen
                                   : Icons.open_in_full,
                               size: 15,
-                              color: const Color(0xFF00E5FF),
+                              color: AppColors.lime,
                             ),
                           ),
                         ),
@@ -224,7 +225,7 @@ class _MovementSimulationBoxState extends State<MovementSimulationBox>
                                     : Icons.layers_outlined,
                                 size: 14,
                                 color: widget.isFullScreenSkeleton
-                                    ? const Color(0xFF00E5FF)
+                                    ? AppColors.lime
                                     : Colors.white54,
                               ),
                             ),
@@ -259,7 +260,7 @@ class _MovementSimulationBoxState extends State<MovementSimulationBox>
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
-                  color: Colors.black.withOpacity(0.80),
+                  color: Colors.black.withValues(alpha: 0.80),
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(color: Colors.white12),
                 ),
@@ -326,7 +327,7 @@ class _MocapGridPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final gridPaint = Paint()
-      ..color = const Color(0xFF00E5FF).withOpacity(0.06)
+      ..color = AppColors.lime.withValues(alpha: 0.06)
       ..strokeWidth = 1.0;
 
     final step = isMaximized ? 28.0 : 18.0;
@@ -479,17 +480,17 @@ class _FullBodyAvatarPainter extends CustomPainter {
     // 3. RENDER FULL ANATOMICAL SKELETON
     // -------------------------------------------------------------------
     final Paint normalBonePaint = Paint()
-      ..color = const Color(0xFF00E5FF).withOpacity(0.7)
+      ..color = AppColors.lime.withValues(alpha: 0.7)
       ..strokeWidth = isMaximized ? 3.5 : 2.5
       ..strokeCap = StrokeCap.round;
 
     final Paint activeBonePaint = Paint()
-      ..color = spec.category.color.withOpacity(0.95)
+      ..color = spec.category.color.withValues(alpha: 0.95)
       ..strokeWidth = isMaximized ? 4.5 : 3.5
       ..strokeCap = StrokeCap.round;
 
     final Paint unobservedBonePaint = Paint()
-      ..color = Colors.white.withOpacity(0.2)
+      ..color = Colors.white.withValues(alpha: 0.2)
       ..strokeWidth = 1.8
       ..strokeCap = StrokeCap.round;
 
@@ -554,10 +555,10 @@ class _FullBodyAvatarPainter extends CustomPainter {
 
     final double headRadius = isMaximized ? 10.0 : 6.5;
     final headPaint = Paint()
-      ..color = const Color(0xFF00E5FF).withOpacity(0.35)
+      ..color = AppColors.lime.withValues(alpha: 0.35)
       ..style = PaintingStyle.fill;
     final headBorder = Paint()
-      ..color = const Color(0xFF00E5FF)
+      ..color = AppColors.lime
       ..strokeWidth = 1.5
       ..style = PaintingStyle.stroke;
 
@@ -578,7 +579,7 @@ class _FullBodyAvatarPainter extends CustomPainter {
         // Glowing vertex pulse
         final double glowRadius = (isMaximized ? 8.0 : 5.0) + (pulseValue * 4.0);
         final Paint glowPaint = Paint()
-          ..color = spec.category.color.withOpacity(0.4)
+          ..color = spec.category.color.withValues(alpha: 0.4)
           ..style = PaintingStyle.fill;
         canvas.drawCircle(pt, glowRadius, glowPaint);
 
@@ -615,18 +616,18 @@ class _FullBodyAvatarPainter extends CustomPainter {
         }
       } else if (isTargetLimb && isDetected) {
         final Paint limbPaint = Paint()
-          ..color = const Color(0xFF76FF03)
+          ..color = AppColors.lime
           ..style = PaintingStyle.fill;
         canvas.drawCircle(pt, isMaximized ? 4.5 : 3.5, limbPaint);
       } else if (isDetected) {
         final Paint standardPaint = Paint()
-          ..color = const Color(0xFF00E5FF)
+          ..color = AppColors.lime
           ..style = PaintingStyle.fill;
         canvas.drawCircle(pt, isMaximized ? 3.5 : 2.5, standardPaint);
       } else {
         // Unobserved joint in full-body anchor
         final Paint phantomPaint = Paint()
-          ..color = Colors.white.withOpacity(0.3)
+          ..color = Colors.white.withValues(alpha: 0.3)
           ..style = PaintingStyle.fill;
         canvas.drawCircle(pt, 2.0, phantomPaint);
       }

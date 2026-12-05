@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/theme/app_theme.dart';
 import '../../providers/chat_provider.dart';
 
 /// Shared conversational AI Fitness Coach widget.
@@ -73,9 +74,6 @@ class _CoachChatViewState extends State<CoachChatView> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-    final textTheme = theme.textTheme;
     final chatProvider = context.watch<ChatProvider>();
     final messages = chatProvider.messages;
 
@@ -88,40 +86,57 @@ class _CoachChatViewState extends State<CoachChatView> {
       children: [
         if (widget.isModal) _ModalHeader(onClose: widget.onClose),
 
-        // Quick Prompt Chips
+        // Quick prompt chips
         SizedBox(
-          height: 48,
+          height: 50,
           child: ListView.builder(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
             itemCount: _quickPrompts.length,
             itemBuilder: (context, index) {
               final prompt = _quickPrompts[index];
               return Padding(
                 padding: const EdgeInsets.only(right: 8),
-                child: ActionChip(
-                  backgroundColor: colorScheme.surface,
-                  side: BorderSide(color: theme.dividerColor),
-                  label: Text(
-                    prompt,
-                    style: textTheme.labelSmall?.copyWith(
-                      color: colorScheme.primary,
+                child: GestureDetector(
+                  onTap: chatProvider.isTyping
+                      ? null
+                      : () => _sendMessage(context, prompt),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: AppColors.surface,
+                      borderRadius: BorderRadius.circular(AppRadii.pill),
+                      border: Border.all(color: AppColors.border),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.auto_awesome_rounded,
+                            size: 13, color: AppColors.lime),
+                        const SizedBox(width: 6),
+                        Text(
+                          prompt,
+                          style: const TextStyle(
+                            color: AppColors.textPrimary,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  onPressed: () => _sendMessage(context, prompt),
                 ),
               );
             },
           ),
         ),
 
-        Divider(height: 1, color: theme.dividerColor),
-
-        // Scrolling Message Bubbles
+        // Message bubbles
         Expanded(
           child: ListView.builder(
             controller: _activeScrollController,
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
             itemCount: messages.length,
             itemBuilder: (context, index) {
               return _MessageBubble(message: messages[index]);
@@ -129,38 +144,37 @@ class _CoachChatViewState extends State<CoachChatView> {
           ),
         ),
 
-        // Typing Indicator
+        // Typing indicator
         if (chatProvider.isTyping)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
             child: Row(
               children: [
+                _CoachAvatar(size: 26),
+                SizedBox(width: 10),
                 SizedBox(
                   width: 14,
                   height: 14,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: colorScheme.primary,
-                  ),
+                  child: CircularProgressIndicator(strokeWidth: 2),
                 ),
-                const SizedBox(width: 10),
+                SizedBox(width: 10),
                 Text(
                   'Coach is thinking...',
-                  style: textTheme.bodySmall?.copyWith(
-                    color: colorScheme.onSurface.withOpacity(0.6),
-                    fontStyle: FontStyle.italic,
+                  style: TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 12.5,
                   ),
                 ),
               ],
             ),
           ),
 
-        // Bottom Input Bar
+        // Input bar
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(
-            color: colorScheme.surface,
-            border: Border(top: BorderSide(color: theme.dividerColor)),
+          padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
+          decoration: const BoxDecoration(
+            color: AppColors.background,
+            border: Border(top: BorderSide(color: AppColors.border)),
           ),
           child: SafeArea(
             top: false,
@@ -169,33 +183,56 @@ class _CoachChatViewState extends State<CoachChatView> {
                 Expanded(
                   child: TextField(
                     controller: _controller,
-                    style: textTheme.bodyMedium?.copyWith(
-                      color: colorScheme.onSurface,
+                    style: const TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 14.5,
                     ),
+                    textInputAction: TextInputAction.send,
                     decoration: InputDecoration(
-                      hintText: 'Ask your AI Fitness Coach...',
-                      hintStyle: textTheme.bodyMedium?.copyWith(
-                        color: colorScheme.onSurface.withOpacity(0.45),
-                      ),
-                      border: InputBorder.none,
+                      hintText: 'Ask your AI coach...',
                       contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 8,
+                        horizontal: 18,
+                        vertical: 14,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(AppRadii.pill),
+                        borderSide: const BorderSide(color: AppColors.border),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(AppRadii.pill),
+                        borderSide: const BorderSide(color: AppColors.border),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(AppRadii.pill),
+                        borderSide:
+                            const BorderSide(color: AppColors.lime, width: 1.5),
                       ),
                     ),
                     onSubmitted: (val) => _sendMessage(context, val),
                   ),
                 ),
-                IconButton(
-                  icon: Icon(
-                    Icons.send_rounded,
-                    color: chatProvider.isTyping
-                        ? colorScheme.onSurface.withOpacity(0.3)
-                        : colorScheme.primary,
+                const SizedBox(width: 10),
+                Material(
+                  color: chatProvider.isTyping
+                      ? AppColors.surfaceHigh
+                      : AppColors.lime,
+                  shape: const CircleBorder(),
+                  child: InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: chatProvider.isTyping
+                        ? null
+                        : () => _sendMessage(context, _controller.text),
+                    child: SizedBox(
+                      width: 50,
+                      height: 50,
+                      child: Icon(
+                        Icons.arrow_upward_rounded,
+                        color: chatProvider.isTyping
+                            ? AppColors.textMuted
+                            : AppColors.onLime,
+                      ),
+                    ),
                   ),
-                  onPressed: chatProvider.isTyping
-                      ? null
-                      : () => _sendMessage(context, _controller.text),
                 ),
               ],
             ),
@@ -212,42 +249,39 @@ class ChatScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-    final textTheme = theme.textTheme;
-
     return Scaffold(
-      backgroundColor: theme.scaffoldBackgroundColor,
+      backgroundColor: AppColors.background,
       appBar: AppBar(
-        backgroundColor: theme.scaffoldBackgroundColor,
-        elevation: 0,
-        title: Row(
+        titleSpacing: 20,
+        title: const Row(
           children: [
-            CircleAvatar(
-              radius: 16,
-              backgroundColor: colorScheme.primary,
-              child: Icon(
-                Icons.psychology,
-                color: colorScheme.onPrimary,
-                size: 20,
-              ),
-            ),
-            const SizedBox(width: 10),
+            _CoachAvatar(size: 40),
+            SizedBox(width: 12),
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'AI Fitness Coach',
-                  style: textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
-                    color: colorScheme.onSurface,
+                  'AI Coach',
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
                   ),
                 ),
-                Text(
-                  'Context-Aware Coaching & Tools',
-                  style: textTheme.labelSmall?.copyWith(
-                    color: colorScheme.secondary,
-                  ),
+                Row(
+                  children: [
+                    _OnlineDot(),
+                    SizedBox(width: 5),
+                    Text(
+                      'Knows your workouts & meals',
+                      style: TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        letterSpacing: 0,
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -259,6 +293,44 @@ class ChatScreen extends StatelessWidget {
   }
 }
 
+class _CoachAvatar extends StatelessWidget {
+  final double size;
+  const _CoachAvatar({required this.size});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: const BoxDecoration(
+        color: AppColors.lime,
+        shape: BoxShape.circle,
+      ),
+      child: Icon(
+        Icons.auto_awesome_rounded,
+        color: AppColors.onLime,
+        size: size * 0.52,
+      ),
+    );
+  }
+}
+
+class _OnlineDot extends StatelessWidget {
+  const _OnlineDot();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 7,
+      height: 7,
+      decoration: const BoxDecoration(
+        color: AppColors.lime,
+        shape: BoxShape.circle,
+      ),
+    );
+  }
+}
+
 class _ModalHeader extends StatelessWidget {
   final VoidCallback? onClose;
 
@@ -266,47 +338,37 @@ class _ModalHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-    final textTheme = theme.textTheme;
-
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const SizedBox(height: 8),
+        const SizedBox(height: 10),
         Container(
           width: 40,
           height: 4,
           decoration: BoxDecoration(
-            color: colorScheme.onSurface.withOpacity(0.25),
+            color: AppColors.border,
             borderRadius: BorderRadius.circular(2),
           ),
         ),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          padding: const EdgeInsets.fromLTRB(16, 10, 8, 4),
           child: Row(
             children: [
-              CircleAvatar(
-                radius: 15,
-                backgroundColor: colorScheme.primary,
-                child: Icon(
-                  Icons.psychology,
-                  color: colorScheme.onPrimary,
-                  size: 18,
-                ),
-              ),
+              const _CoachAvatar(size: 34),
               const SizedBox(width: 10),
-              Expanded(
+              const Expanded(
                 child: Text(
-                  'AI Fitness Coach',
-                  style: textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
-                    color: colorScheme.onSurface,
+                  'AI Coach',
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
                   ),
                 ),
               ),
               IconButton(
-                icon: Icon(Icons.close, color: colorScheme.onSurface),
+                icon: const Icon(Icons.close_rounded,
+                    color: AppColors.textSecondary),
                 onPressed: onClose ?? () => Navigator.of(context).pop(),
               ),
             ],
@@ -324,21 +386,17 @@ class _MessageBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-    final textTheme = theme.textTheme;
-
     final Color bubbleColor = message.isUser
-        ? colorScheme.primary
+        ? AppColors.lime
         : message.isError
-            ? colorScheme.errorContainer
-            : colorScheme.surface;
+            ? AppColors.danger.withValues(alpha: 0.12)
+            : AppColors.surface;
 
     final Color textColor = message.isUser
-        ? colorScheme.onPrimary
+        ? AppColors.onLime
         : message.isError
-            ? colorScheme.onErrorContainer
-            : colorScheme.onSurface;
+            ? AppColors.danger
+            : AppColors.textPrimary;
 
     return Align(
       alignment: message.isUser ? Alignment.centerRight : Alignment.centerLeft,
@@ -351,20 +409,26 @@ class _MessageBubble extends StatelessWidget {
         decoration: BoxDecoration(
           color: bubbleColor,
           borderRadius: BorderRadius.only(
-            topLeft: const Radius.circular(16),
-            topRight: const Radius.circular(16),
-            bottomLeft: Radius.circular(message.isUser ? 16 : 4),
-            bottomRight: Radius.circular(message.isUser ? 4 : 16),
+            topLeft: const Radius.circular(20),
+            topRight: const Radius.circular(20),
+            bottomLeft: Radius.circular(message.isUser ? 20 : 6),
+            bottomRight: Radius.circular(message.isUser ? 6 : 20),
           ),
-          border: Border.all(
-            color: message.isUser ? Colors.transparent : theme.dividerColor,
-          ),
+          border: message.isUser
+              ? null
+              : Border.all(
+                  color: message.isError
+                      ? AppColors.danger.withValues(alpha: 0.4)
+                      : AppColors.border,
+                ),
         ),
         child: Text(
           message.text,
-          style: textTheme.bodyMedium?.copyWith(
+          style: TextStyle(
             color: textColor,
-            height: 1.35,
+            fontSize: 14,
+            height: 1.4,
+            fontWeight: message.isUser ? FontWeight.w600 : FontWeight.w400,
           ),
         ),
       ),

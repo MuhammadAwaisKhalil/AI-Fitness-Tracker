@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../ml/models/exercise_spec.dart';
 import '../../../core/utils/voice_coach.dart';
 
@@ -72,12 +73,12 @@ class _ControlButtonsState extends State<ControlButtons> {
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               decoration: BoxDecoration(
-                color: Colors.black.withOpacity(0.80),
+                color: Colors.black.withValues(alpha: 0.80),
                 borderRadius: BorderRadius.circular(24),
                 border: Border.all(color: Colors.white24),
                 boxShadow: [
                   BoxShadow(
-                    color: Colors.black.withOpacity(0.5),
+                    color: Colors.black.withValues(alpha: 0.5),
                     blurRadius: 10,
                   ),
                 ],
@@ -87,7 +88,7 @@ class _ControlButtonsState extends State<ControlButtons> {
                 children: [
                   ElevatedButton(
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF00E5FF),
+                      backgroundColor: AppColors.lime,
                       foregroundColor: Colors.black,
                       padding: const EdgeInsets.symmetric(
                           horizontal: 12, vertical: 8),
@@ -106,7 +107,7 @@ class _ControlButtonsState extends State<ControlButtons> {
                   _compactIconButton(
                     icon: widget.isMirrored ? Icons.flip : Icons.flip_outlined,
                     color: widget.isMirrored
-                        ? const Color(0xFF00E5FF)
+                        ? AppColors.lime
                         : Colors.white60,
                     tooltip: 'Toggle Mirror Reflection',
                     onPressed: widget.onToggleMirror,
@@ -117,7 +118,7 @@ class _ControlButtonsState extends State<ControlButtons> {
                         : Icons.volume_up,
                     color: VoiceCoach.instance.isMuted
                         ? Colors.white38
-                        : const Color(0xFF76FF03),
+                        : AppColors.lime,
                     tooltip: 'Mute / Audio',
                     onPressed: () {
                       setState(() {
@@ -134,7 +135,7 @@ class _ControlButtonsState extends State<ControlButtons> {
                     ),
                   _compactIconButton(
                     icon: Icons.expand_less,
-                    color: const Color(0xFF00E5FF),
+                    color: AppColors.lime,
                     tooltip: 'Expand Controls',
                     onPressed: widget.onToggleMinimize,
                   ),
@@ -159,12 +160,12 @@ class _ControlButtonsState extends State<ControlButtons> {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 10.0),
           decoration: BoxDecoration(
-            color: Colors.black.withOpacity(0.85),
+            color: Colors.black.withValues(alpha: 0.85),
             borderRadius: BorderRadius.circular(22.0),
             border: Border.all(color: Colors.white12),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withOpacity(0.6),
+                color: Colors.black.withValues(alpha: 0.6),
                 blurRadius: 16,
                 offset: const Offset(0, 4),
               ),
@@ -202,8 +203,8 @@ class _ControlButtonsState extends State<ControlButtons> {
                               horizontal: 11.0, vertical: 5.0),
                           decoration: BoxDecoration(
                             color: isSelected
-                                ? cat.color.withOpacity(0.2)
-                                : Colors.white.withOpacity(0.06),
+                                ? cat.color.withValues(alpha: 0.2)
+                                : Colors.white.withValues(alpha: 0.06),
                             borderRadius: BorderRadius.circular(14.0),
                             border: Border.all(
                               color:
@@ -258,8 +259,8 @@ class _ControlButtonsState extends State<ControlButtons> {
                               horizontal: 10.0, vertical: 6.0),
                           decoration: BoxDecoration(
                             color: isSelected
-                                ? _selectedCategory.color.withOpacity(0.25)
-                                : Colors.white.withOpacity(0.05),
+                                ? _selectedCategory.color.withValues(alpha: 0.25)
+                                : Colors.white.withValues(alpha: 0.05),
                             borderRadius: BorderRadius.circular(12.0),
                             border: Border.all(
                               color: isSelected
@@ -311,7 +312,7 @@ class _ControlButtonsState extends State<ControlButtons> {
                     child: ElevatedButton(
                       onPressed: widget.onFinishSet,
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF00E5FF),
+                        backgroundColor: AppColors.lime,
                         foregroundColor: Colors.black,
                         elevation: 3,
                         padding: const EdgeInsets.symmetric(vertical: 10),
@@ -351,7 +352,7 @@ class _ControlButtonsState extends State<ControlButtons> {
                   _compactIconButton(
                     icon: widget.isMirrored ? Icons.flip : Icons.flip_outlined,
                     color: widget.isMirrored
-                        ? const Color(0xFF00E5FF)
+                        ? AppColors.lime
                         : Colors.white38,
                     tooltip: 'Toggle Mirror',
                     onPressed: widget.onToggleMirror,
@@ -364,7 +365,7 @@ class _ControlButtonsState extends State<ControlButtons> {
                         : Icons.volume_up,
                     color: VoiceCoach.instance.isMuted
                         ? Colors.white38
-                        : const Color(0xFF76FF03),
+                        : AppColors.lime,
                     tooltip: 'Voice / Audio Cues',
                     onPressed: () {
                       setState(() {
@@ -385,7 +386,7 @@ class _ControlButtonsState extends State<ControlButtons> {
                   // MINIMIZE / FOCUS MODE
                   _compactIconButton(
                     icon: Icons.fullscreen,
-                    color: const Color(0xFF00E5FF),
+                    color: AppColors.lime,
                     tooltip: 'Focus Mode (Minimize)',
                     onPressed: widget.onToggleMinimize,
                   ),
@@ -407,7 +408,7 @@ class _ControlButtonsState extends State<ControlButtons> {
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 2.0),
       child: Material(
-        color: Colors.white.withOpacity(0.08),
+        color: Colors.white.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(10),
         child: InkWell(
           borderRadius: BorderRadius.circular(10),
