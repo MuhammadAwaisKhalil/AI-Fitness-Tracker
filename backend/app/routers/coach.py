@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from app.auth_utils import get_current_user
 from app.db.database import get_db
 from app.db.models import ChatMessage, NutritionLog, User, UserProfile, WorkoutSchedule
+from app.services.coach_tools import CoachToolExecutor
 from app.services.llm_service import (
     chat_with_coach,
     evaluate_nutrition,
@@ -168,14 +169,19 @@ async def coach_chat(
         {"role": row.role, "content": row.message_text} for row in recent_rows
     ]
 
+    # Tools are bound to the JWT user here, so the model can only touch this user's data.
+    # Their writes are flushed, not committed: they are saved by the commit below
+    # together with the chat messages, or discarded if the LLM call fails.
+    tools = CoachToolExecutor(db, current_user.id)
     try:
         reply = await chat_with_coach(
-            current_user.id,
             profile_context,
             body.message,
             previous_messages,
+            tools,
         )
     except genai_errors.APIError as exc:
+        db.rollback()
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=f"AI Coach temporarily unavailable: {exc.message}",
