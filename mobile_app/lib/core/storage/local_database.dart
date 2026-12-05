@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 /// Represents a single recorded workout set
 class WorkoutSession {
   final String id;
@@ -103,8 +105,12 @@ class LocalDatabase {
     ]);
   }
 
+  /// Bumped whenever sessions change, so open screens can refresh themselves.
+  final ValueNotifier<int> revision = ValueNotifier<int>(0);
+
   Future<void> saveSession(WorkoutSession session) async {
     _sessions.insert(0, session);
+    revision.value++;
   }
 
   Future<List<WorkoutSession>> getSessions() async {

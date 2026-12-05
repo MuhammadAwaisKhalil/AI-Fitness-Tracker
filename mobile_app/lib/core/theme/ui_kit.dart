@@ -511,14 +511,17 @@ class LimeGlowBackdrop extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Static decoration: its own layer so it isn't repainted with the content.
     return IgnorePointer(
-      child: CustomPaint(
+      child: RepaintBoundary(
+        child: CustomPaint(
         size: Size.infinite,
         painter: _GlowPainter(
           center: center,
           intensity: intensity,
           streaks: streaks,
         ),
+      ),
       ),
     );
   }

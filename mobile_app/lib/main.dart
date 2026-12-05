@@ -41,8 +41,28 @@ class AiFitnessTrackerApp extends StatelessWidget {
         title: 'AI Fitness Tracker',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.dark,
-        // AuthScreen is the initial route. On success it pushes '/transition'.
-        initialRoute: '/auth',
+        builder: (context, child) {
+          // Keep very large accessibility font sizes from breaking layouts,
+          // and let a tap on empty space close the keyboard on every screen.
+          final media = MediaQuery.of(context);
+          return MediaQuery(
+            data: media.copyWith(
+              textScaler: media.textScaler.clamp(
+                minScaleFactor: 0.85,
+                maxScaleFactor: 1.3,
+              ),
+            ),
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+              child: child,
+            ),
+          );
+        },
+        // Skip the login screen when a still-valid session is stored.
+        // On login success AuthScreen pushes '/transition'.
+        initialRoute:
+            AuthService.instance.hasValidSession ? '/home' : '/auth',
         routes: {
           '/auth': (_) => const AuthScreen(),
           '/transition': (_) => const LoginTransitionScreen(child: MainShell()),
@@ -76,13 +96,20 @@ class _MainShellState extends State<MainShell> {
     _NavItem(Icons.auto_awesome_rounded, 'Coach'),
   ];
 
-  late final List<Widget> _screens = [
-    HomeScreen(onNavigate: _selectTab),
-    const HistoryScreen(),
-    const NutritionScreen(),
-    const ScheduleScreen(),
-    const ChatScreen(),
-  ];
+  Widget _buildScreen(int index) {
+    switch (index) {
+      case 0:
+        return HomeScreen(onNavigate: _selectTab);
+      case 1:
+        return const HistoryScreen();
+      case 2:
+        return const NutritionScreen();
+      case 3:
+        return const ScheduleScreen();
+      default:
+        return const ChatScreen();
+    }
+  }
 
   void _selectTab(int index) {
     if (index == _currentIndex) return;
@@ -92,13 +119,20 @@ class _MainShellState extends State<MainShell> {
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
+    // Android back from another tab returns to Home before leaving the app.
+    return PopScope(
+      canPop: _currentIndex == 0,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _selectTab(0);
+      },
+      child: Stack(
       children: [
         Scaffold(
           backgroundColor: AppColors.background,
-          body: IndexedStack(
+          body: _LazyFadeTabs(
             index: _currentIndex,
-            children: _screens,
+            count: _navItems.length,
+            builder: _buildScreen,
           ),
           bottomNavigationBar: Container(
             decoration: const BoxDecoration(
@@ -126,6 +160,73 @@ class _MainShellState extends State<MainShell> {
           ),
         ),
         if (_currentIndex != _chatTabIndex) const FloatingChatHead(),
+      ],
+      ),
+    );
+  }
+}
+
+/// Tab host that builds each tab the first time it is opened (so startup only
+/// builds Home), keeps visited tabs alive like an IndexedStack, pauses
+/// animations in hidden tabs, and fades the selected tab in.
+class _LazyFadeTabs extends StatefulWidget {
+  final int index;
+  final int count;
+  final Widget Function(int index) builder;
+
+  const _LazyFadeTabs({
+    required this.index,
+    required this.count,
+    required this.builder,
+  });
+
+  @override
+  State<_LazyFadeTabs> createState() => _LazyFadeTabsState();
+}
+
+class _LazyFadeTabsState extends State<_LazyFadeTabs>
+    with SingleTickerProviderStateMixin {
+  late final List<Widget?> _tabs = List<Widget?>.filled(widget.count, null);
+  late final AnimationController _fade = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 220),
+    value: 1,
+  );
+  late final Animation<double> _opacity =
+      CurvedAnimation(parent: _fade, curve: Curves.easeOut);
+
+  @override
+  void didUpdateWidget(_LazyFadeTabs old) {
+    super.didUpdateWidget(old);
+    if (old.index != widget.index) _fade.forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    _fade.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _tabs[widget.index] ??= widget.builder(widget.index);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        for (var i = 0; i < widget.count; i++)
+          if (_tabs[i] != null)
+            Offstage(
+              offstage: i != widget.index,
+              child: TickerMode(
+                enabled: i == widget.index,
+                // Always wrapped the same way so a tab keeps its state when
+                // it is hidden and shown again.
+                child: FadeTransition(
+                  opacity: i == widget.index ? _opacity : kAlwaysCompleteAnimation,
+                  child: _tabs[i],
+                ),
+              ),
+            ),
       ],
     );
   }

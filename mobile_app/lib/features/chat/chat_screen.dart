@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme/app_theme.dart';
@@ -54,7 +55,9 @@ class _CoachChatViewState extends State<CoachChatView> {
   }
 
   void _sendMessage(BuildContext context, String text) {
-    if (text.trim().isEmpty) return;
+    // Keep the draft if a reply is still on its way (the provider would drop it).
+    if (text.trim().isEmpty || context.read<ChatProvider>().isTyping) return;
+    HapticFeedback.lightImpact();
     _controller.clear();
     context.read<ChatProvider>().sendMessage(text);
     _scrollToBottom();
@@ -145,29 +148,22 @@ class _CoachChatViewState extends State<CoachChatView> {
         ),
 
         // Typing indicator
-        if (chatProvider.isTyping)
-          const Padding(
-            padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
-            child: Row(
-              children: [
-                _CoachAvatar(size: 26),
-                SizedBox(width: 10),
-                SizedBox(
-                  width: 14,
-                  height: 14,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-                SizedBox(width: 10),
-                Text(
-                  'Coach is thinking...',
-                  style: TextStyle(
-                    color: AppColors.textSecondary,
-                    fontSize: 12.5,
+        AnimatedSize(
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOut,
+          child: chatProvider.isTyping
+              ? const Padding(
+                  padding: EdgeInsets.fromLTRB(16, 0, 16, 10),
+                  child: Row(
+                    children: [
+                      _CoachAvatar(size: 28),
+                      SizedBox(width: 10),
+                      _TypingBubble(),
+                    ],
                   ),
-                ),
-              ],
-            ),
-          ),
+                )
+              : const SizedBox(width: double.infinity),
+        ),
 
         // Input bar
         Container(
@@ -187,6 +183,9 @@ class _CoachChatViewState extends State<CoachChatView> {
                       color: AppColors.textPrimary,
                       fontSize: 14.5,
                     ),
+                    minLines: 1,
+                    maxLines: 4,
+                    textCapitalization: TextCapitalization.sentences,
                     textInputAction: TextInputAction.send,
                     decoration: InputDecoration(
                       hintText: 'Ask your AI coach...',
@@ -212,27 +211,47 @@ class _CoachChatViewState extends State<CoachChatView> {
                   ),
                 ),
                 const SizedBox(width: 10),
-                Material(
-                  color: chatProvider.isTyping
-                      ? AppColors.surfaceHigh
-                      : AppColors.lime,
-                  shape: const CircleBorder(),
-                  child: InkWell(
-                    customBorder: const CircleBorder(),
-                    onTap: chatProvider.isTyping
-                        ? null
-                        : () => _sendMessage(context, _controller.text),
-                    child: SizedBox(
-                      width: 50,
-                      height: 50,
-                      child: Icon(
-                        Icons.arrow_upward_rounded,
-                        color: chatProvider.isTyping
-                            ? AppColors.textMuted
-                            : AppColors.onLime,
+                // Enabled only when there is text and no reply is pending.
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _controller,
+                  builder: (context, value, _) {
+                    final canSend =
+                        value.text.trim().isNotEmpty && !chatProvider.isTyping;
+                    return Semantics(
+                      button: true,
+                      enabled: canSend,
+                      label: 'Send message',
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 180),
+                        decoration: BoxDecoration(
+                          color: canSend
+                              ? AppColors.lime
+                              : AppColors.surfaceHigh,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Material(
+                          type: MaterialType.transparency,
+                          shape: const CircleBorder(),
+                          child: InkWell(
+                            customBorder: const CircleBorder(),
+                            onTap: canSend
+                                ? () => _sendMessage(context, _controller.text)
+                                : null,
+                            child: SizedBox(
+                              width: 50,
+                              height: 50,
+                              child: Icon(
+                                Icons.arrow_upward_rounded,
+                                color: canSend
+                                    ? AppColors.onLime
+                                    : AppColors.textMuted,
+                              ),
+                            ),
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
+                    );
+                  },
                 ),
               ],
             ),
@@ -398,9 +417,7 @@ class _MessageBubble extends StatelessWidget {
             ? AppColors.danger
             : AppColors.textPrimary;
 
-    return Align(
-      alignment: message.isUser ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
+    final bubble = Container(
         margin: const EdgeInsets.only(bottom: 12),
         constraints: BoxConstraints(
           maxWidth: MediaQuery.of(context).size.width * 0.78,
@@ -439,6 +456,111 @@ class _MessageBubble extends StatelessWidget {
                 text: message.text,
                 style: TextStyle(color: textColor, fontSize: 14, height: 1.4),
               ),
+      );
+
+    if (message.isError) {
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            bubble,
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: TextButton.icon(
+                onPressed: () => context.read<ChatProvider>().retryLast(),
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: const Text('Try again'),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Align(
+      alignment: message.isUser ? Alignment.centerRight : Alignment.centerLeft,
+      // Long-press a coach reply to copy it.
+      child: GestureDetector(
+        onLongPress: message.isUser
+            ? null
+            : () {
+                Clipboard.setData(ClipboardData(text: message.text));
+                HapticFeedback.mediumImpact();
+                ScaffoldMessenger.of(context)
+                  ..hideCurrentSnackBar()
+                  ..showSnackBar(
+                    const SnackBar(content: Text('Reply copied')),
+                  );
+              },
+        child: bubble,
+      ),
+    );
+  }
+}
+
+/// Three dots that pulse in turn while the coach is replying.
+class _TypingBubble extends StatefulWidget {
+  const _TypingBubble();
+
+  @override
+  State<_TypingBubble> createState() => _TypingBubbleState();
+}
+
+class _TypingBubbleState extends State<_TypingBubble>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1100),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label: 'Coach is typing',
+      liveRegion: true,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: const BorderRadius.only(
+            topLeft: Radius.circular(18),
+            topRight: Radius.circular(18),
+            bottomRight: Radius.circular(18),
+            bottomLeft: Radius.circular(6),
+          ),
+          border: Border.all(color: AppColors.border),
+        ),
+        child: AnimatedBuilder(
+          animation: _ctrl,
+          builder: (context, _) => Row(
+            mainAxisSize: MainAxisSize.min,
+            children: List.generate(3, (i) {
+              // Each dot peaks a third of a cycle after the previous one.
+              final t = ((_ctrl.value - i * 0.18) % 1.0);
+              final pulse = t < 0.5 ? t * 2 : (1 - t) * 2;
+              return Container(
+                margin: EdgeInsets.only(left: i == 0 ? 0 : 5),
+                width: 7,
+                height: 7,
+                decoration: BoxDecoration(
+                  color: Color.lerp(
+                    AppColors.textMuted,
+                    AppColors.lime,
+                    pulse,
+                  ),
+                  shape: BoxShape.circle,
+                ),
+              );
+            }),
+          ),
+        ),
       ),
     );
   }

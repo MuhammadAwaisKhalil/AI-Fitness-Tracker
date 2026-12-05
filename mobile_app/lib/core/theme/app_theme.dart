@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/services.dart';
 
 /// Single source of truth for the app's colours.
@@ -119,6 +120,16 @@ class AppTheme {
       canvasColor: AppColors.surfaceHigh,
       dividerColor: AppColors.border,
       textTheme: textTheme,
+      // One consistent screen transition per platform.
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {
+          TargetPlatform.android: FadeForwardsPageTransitionsBuilder(
+            backgroundColor: AppColors.background,
+          ),
+          TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+        },
+      ),
+      splashFactory: InkSparkle.splashFactory,
       iconTheme: const IconThemeData(color: AppColors.textPrimary),
       appBarTheme: AppBarTheme(
         backgroundColor: AppColors.background,
