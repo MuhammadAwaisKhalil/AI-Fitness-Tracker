@@ -422,16 +422,209 @@ class _MessageBubble extends StatelessWidget {
                       : AppColors.border,
                 ),
         ),
-        child: Text(
-          message.text,
-          style: TextStyle(
-            color: textColor,
-            fontSize: 14,
-            height: 1.4,
-            fontWeight: message.isUser ? FontWeight.w600 : FontWeight.w400,
-          ),
-        ),
+        // Coach replies arrive as Markdown; the user's own text and error
+        // notices are shown exactly as written.
+        child: message.isUser || message.isError
+            ? Text(
+                message.text,
+                style: TextStyle(
+                  color: textColor,
+                  fontSize: 14,
+                  height: 1.4,
+                  fontWeight:
+                      message.isUser ? FontWeight.w600 : FontWeight.w400,
+                ),
+              )
+            : _CoachMarkdown(
+                text: message.text,
+                style: TextStyle(color: textColor, fontSize: 14, height: 1.4),
+              ),
       ),
     );
+  }
+}
+
+// ── Markdown formatting for coach replies ────────────────────────────────────
+//
+// Gemini answers in Markdown. This renders the parts it actually uses (bold,
+// italic, inline code, headings, bullet and numbered lists, dividers) without
+// an extra package. Anything not recognised is shown as plain text.
+
+final RegExp _headingLine = RegExp(r'^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$');
+final RegExp _dividerLine = RegExp(r'^\s*([-*_])(\s*\1){2,}\s*$');
+final RegExp _bulletLine = RegExp(r'^(\s*)[-*+•]\s+(.*)$');
+final RegExp _numberedLine = RegExp(r'^(\s*)(\d+)[.)]\s+(.*)$');
+
+/// Bold, underscore-bold, inline code, then single-star / underscore italic.
+/// Underscore italic needs non-word characters around it so names like
+/// `days_back` are left alone.
+final RegExp _inlineMarkup = RegExp(
+  r'\*\*(.+?)\*\*'
+  r'|__(.+?)__'
+  r'|`([^`]+)`'
+  r'|(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?![\w*])'
+  r'|(?<![\w_])_(?!\s)(.+?)(?<!\s)_(?![\w_])',
+);
+
+class _CoachMarkdown extends StatelessWidget {
+  final String text;
+  final TextStyle style;
+
+  const _CoachMarkdown({required this.text, required this.style});
+
+  @override
+  Widget build(BuildContext context) {
+    final blocks = <Widget>[];
+    var pendingGap = false;
+
+    void add(Widget w, {double gapBefore = 6}) {
+      if (blocks.isNotEmpty) {
+        blocks.add(SizedBox(height: pendingGap ? gapBefore + 4 : gapBefore));
+      }
+      blocks.add(w);
+      pendingGap = false;
+    }
+
+    for (final rawLine in text.trim().split('\n')) {
+      final line = rawLine.trimRight();
+      if (line.trim().isEmpty) {
+        pendingGap = true;
+        continue;
+      }
+
+      if (_dividerLine.hasMatch(line)) {
+        add(const Divider(height: 8, color: AppColors.border));
+        continue;
+      }
+
+      final heading = _headingLine.firstMatch(line);
+      if (heading != null) {
+        final level = heading.group(1)!.length;
+        add(
+          Text.rich(
+            _inline(
+              heading.group(2)!,
+              style.copyWith(
+                fontSize: level == 1 ? 17 : (level == 2 ? 16 : 15),
+                fontWeight: FontWeight.w800,
+                color: AppColors.textPrimary,
+              ),
+            ),
+          ),
+          gapBefore: 10,
+        );
+        continue;
+      }
+
+      final bullet = _bulletLine.firstMatch(line);
+      if (bullet != null) {
+        add(
+          _listItem(
+            indent: bullet.group(1)!.length,
+            marker: Padding(
+              padding: EdgeInsets.only(top: (style.fontSize ?? 14) * 0.5),
+              child: Container(
+                width: 6,
+                height: 6,
+                decoration: const BoxDecoration(
+                  color: AppColors.lime,
+                  shape: BoxShape.circle,
+                ),
+              ),
+            ),
+            body: bullet.group(2)!,
+          ),
+          gapBefore: 4,
+        );
+        continue;
+      }
+
+      final numbered = _numberedLine.firstMatch(line);
+      if (numbered != null) {
+        add(
+          _listItem(
+            indent: numbered.group(1)!.length,
+            marker: Text(
+              '${numbered.group(2)}.',
+              style: style.copyWith(
+                color: AppColors.lime,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            body: numbered.group(3)!,
+          ),
+          gapBefore: 4,
+        );
+        continue;
+      }
+
+      add(Text.rich(_inline(line.trim(), style)));
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: blocks,
+    );
+  }
+
+  Widget _listItem({
+    required int indent,
+    required Widget marker,
+    required String body,
+  }) {
+    // Two leading spaces per nesting level, capped so deep lists stay readable.
+    final level = (indent ~/ 2).clamp(0, 3);
+    return Padding(
+      padding: EdgeInsets.only(left: level * 14.0),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(width: 20, child: marker),
+          Expanded(child: Text.rich(_inline(body, style))),
+        ],
+      ),
+    );
+  }
+
+  /// Turns inline Markdown in [source] into styled spans.
+  static TextSpan _inline(String source, TextStyle base) {
+    final spans = <InlineSpan>[];
+    var last = 0;
+    for (final m in _inlineMarkup.allMatches(source)) {
+      if (m.start > last) {
+        spans.add(TextSpan(text: source.substring(last, m.start)));
+      }
+      final bold = m.group(1) ?? m.group(2);
+      final code = m.group(3);
+      final italic = m.group(4) ?? m.group(5);
+      if (bold != null) {
+        // Bold text may itself contain italic or code.
+        spans.add(_inline(
+          bold,
+          base.copyWith(
+            fontWeight: FontWeight.w700,
+            color: AppColors.textPrimary,
+          ),
+        ));
+      } else if (code != null) {
+        spans.add(TextSpan(
+          text: ' $code ',
+          style: base.copyWith(
+            color: AppColors.lime,
+            backgroundColor: AppColors.surfaceHigh,
+            fontFamily: 'monospace',
+            fontSize: (base.fontSize ?? 14) - 1,
+          ),
+        ));
+      } else if (italic != null) {
+        spans.add(_inline(italic, base.copyWith(fontStyle: FontStyle.italic)));
+      }
+      last = m.end;
+    }
+    if (last < source.length) {
+      spans.add(TextSpan(text: source.substring(last)));
+    }
+    return TextSpan(style: base, children: spans);
   }
 }
