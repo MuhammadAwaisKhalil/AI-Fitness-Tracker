@@ -50,10 +50,40 @@ class MainActivity : FlutterActivity() {
                     ) {
                         engine.setLanguage(Locale.US)
                     }
-                    engine.setSpeechRate(1.05f)
+                    applyCoachVoice(engine)
                 }
             }
         }
+    }
+
+    /**
+     * Gives the voice a gym-coach feel: prefers a deeper male voice when the
+     * engine offers one, then lowers the pitch slightly and keeps the pace
+     * brisk. Falls back to the default voice on engines without these.
+     */
+    private fun applyCoachVoice(engine: TextToSpeech) {
+        try {
+            val lang = engine.voice?.locale?.language ?: Locale.US.language
+            val voices = engine.voices
+                ?.filter { it.locale.language == lang && !it.isNetworkConnectionRequired }
+                .orEmpty()
+            // Google TTS male voices; other engines mark gender in the name.
+            val preferred = listOf(
+                "en-us-x-iom", "en-us-x-iol", "en-us-x-tpd", "en-gb-x-rjs",
+                "en-gb-x-gbd", "en-au-x-aud", "en-in-x-ene", "male",
+            )
+            val pick = preferred.firstNotNullOfOrNull { key ->
+                voices.firstOrNull {
+                    val name = it.name.lowercase()
+                    name.contains(key) && !name.contains("female")
+                }
+            }
+            if (pick != null) engine.setVoice(pick)
+        } catch (e: Exception) {
+            // Keep the engine's default voice.
+        }
+        engine.setPitch(0.82f)
+        engine.setSpeechRate(1.1f)
     }
 
     /** Returns false when the engine isn't ready yet (the cue is skipped). */

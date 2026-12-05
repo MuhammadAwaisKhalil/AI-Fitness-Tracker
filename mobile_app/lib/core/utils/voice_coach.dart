@@ -1,8 +1,11 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
-/// Spoken, sound and haptic feedback during a workout.
+/// Spoken, sound and haptic feedback during a workout, voiced like a gym
+/// coach: short, energetic callouts that vary so they don't get repetitive.
 ///
 /// Speech uses the phone's built-in text-to-speech engine through the
 /// "ai_fitness/tts" channel (see MainActivity.kt), so it needs no extra
@@ -54,7 +57,7 @@ class VoiceCoach {
     HapticFeedback.selectionClick();
     if (value) {
       await _invoke('init');
-      say('Voice feedback on', interrupt: true);
+      say("Coach is on. Let's work!", interrupt: true);
     } else {
       await _invoke('stop');
     }
@@ -95,21 +98,80 @@ class VoiceCoach {
 
   void stop() => _invoke('stop');
 
+  // ── Coach lines ───────────────────────────────────────────────────────────
+
+  final math.Random _rng = math.Random();
+  final Map<String, String> _lastLine = {};
+
+  /// Picks a line from [pool], never the same one twice in a row.
+  String _pick(String pool, List<String> lines) {
+    if (lines.length == 1) return lines.first;
+    String line;
+    do {
+      line = lines[_rng.nextInt(lines.length)];
+    } while (line == _lastLine[pool]);
+    _lastLine[pool] = line;
+    return line;
+  }
+
+  static const _startLines = [
+    "Alright, let's work! {x}. Let's go!",
+    "{x}. Time to earn it. Go!",
+    "Let's get it! {x}, starting now!",
+  ];
+  static const _fiveLines = [
+    "That's it, keep pushing!",
+    'Looking strong!',
+    'Nice and smooth, keep going!',
+    "Good pace, don't slow down!",
+  ];
+  static const _tenLines = [
+    "Strong work, don't stop now!",
+    "That's what I'm talking about!",
+    'Beast mode! Keep it coming!',
+  ];
+  static const _partialPrefix = [
+    'Come on!',
+    'More range!',
+    'All the way!',
+    "Don't cheat the rep!",
+  ];
+  static const _warnPrefix = ['Hey,', 'Watch it,', 'Form check,'];
+  static const _holdLines = [
+    'Hold it, hold it!',
+    'Stay tight!',
+    "Breathe. You've got this!",
+    "Don't you drop!",
+  ];
+  static const _holdBrokenLines = [
+    "Don't quit on me! Get back in position.",
+    'Reset your form, the clock is waiting!',
+  ];
+  static const _setDoneLines = [
+    'Great work, grab some water.',
+    'Strong set! Shake it out.',
+    "That's how it's done!",
+  ];
+
   // ── Workout events ────────────────────────────────────────────────────────
 
   void onCountdown(int secondsLeft) => say('$secondsLeft', interrupt: true);
 
   void onStart(String exerciseName) {
     HapticFeedback.mediumImpact();
-    say("Go! Let's do $exerciseName", interrupt: true);
+    say(_pick('start', _startLines).replaceAll('{x}', exerciseName),
+        interrupt: true);
   }
 
-  /// Triggered on every successful full-depth rep: speaks the count.
+  /// Triggered on every successful full-depth rep: speaks the count, with a
+  /// callout every fifth rep.
   void onGoodRep(int repCount) {
     HapticFeedback.mediumImpact();
     if (voiceEnabled.value) SystemSound.play(SystemSoundType.click);
     if (repCount > 0 && repCount % 10 == 0) {
-      say('$repCount. Great work, keep it up', interrupt: true);
+      say('$repCount! ${_pick('ten', _tenLines)}', interrupt: true);
+    } else if (repCount > 0 && repCount % 5 == 0) {
+      say('$repCount! ${_pick('five', _fiveLines)}', interrupt: true);
     } else {
       say('$repCount', interrupt: true);
     }
@@ -118,8 +180,11 @@ class VoiceCoach {
   /// Triggered when a partial rep is detected.
   void onPartialRep([String? tip]) {
     HapticFeedback.lightImpact();
-    _sayThrottled('partial', tip ?? 'Go a little deeper',
-        const Duration(seconds: 4));
+    _sayThrottled(
+      'partial',
+      '${_pick('partial', _partialPrefix)} ${_spoken(tip ?? 'Go deeper')}',
+      const Duration(seconds: 4),
+    );
   }
 
   /// Triggered (possibly every frame) while a form error is visible.
@@ -134,34 +199,40 @@ class VoiceCoach {
     }
     _lastAnyWarning = now;
     _lastSaid['warn:$message'] = now;
-    say(_spoken(message));
+    final text = _spoken(message);
+    say('${_pick('warn', _warnPrefix)} '
+        '${text.isEmpty ? text : text[0].toLowerCase() + text.substring(1)}');
   }
 
   /// Triggered every second of a hold (e.g. plank).
   void onHoldMilestone(int seconds) {
     if (seconds % 5 == 0) HapticFeedback.selectionClick();
     if (seconds > 0 && seconds % 10 == 0) {
-      say('$seconds seconds', interrupt: true);
+      say('$seconds seconds! ${_pick('hold', _holdLines)}', interrupt: true);
     }
   }
 
-  void onHoldBroken() => _sayThrottled(
-      'hold-break', 'Form lost. Re-align to keep the timer going',
-      const Duration(seconds: 6));
+  void onHoldBroken() => _sayThrottled('hold-break',
+      _pick('hold-break', _holdBrokenLines), const Duration(seconds: 6));
 
   void onNotInView() => _sayThrottled(
-      'not-in-view', 'Step back so your whole body is in view',
+      'not-in-view',
+      'Step back, I need to see all of you.',
       const Duration(seconds: 10));
 
   void onExerciseSwitched(String exerciseName) =>
-      say('Switched to $exerciseName', interrupt: true);
+      say('$exerciseName. Lock in!', interrupt: true);
 
-  void onSetFinished(int reps, bool isHold) => say(
-        isHold
-            ? 'Set complete. You held for $reps seconds'
-            : 'Set complete. $reps reps',
-        interrupt: true,
-      );
+  void onSetFinished(int reps, bool isHold) {
+    if (reps == 0) {
+      say("Set ended. Let's get some reps in next time!", interrupt: true);
+      return;
+    }
+    final done = isHold
+        ? 'Set done! You held for $reps seconds.'
+        : 'Set done! $reps ${reps == 1 ? 'rep' : 'reps'}.';
+    say('$done ${_pick('done', _setDoneLines)}', interrupt: true);
+  }
 
   /// Cleans HUD text for speech (drops symbols the engine would read out).
   static String _spoken(String text) =>
