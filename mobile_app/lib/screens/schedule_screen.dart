@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../core/storage/plan_store.dart';
 import '../core/theme/app_theme.dart';
 import '../core/theme/ui_kit.dart';
 import '../services/api_service.dart';
@@ -50,6 +51,8 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
         medicalDisability: _medicalCtrl.text,
       );
 
+      // Save even if the screen closed, so the week view shows the plan.
+      PlanStore.instance.saveGenerated(result);
       if (!mounted) return;
       HapticFeedback.mediumImpact();
       setState(() {

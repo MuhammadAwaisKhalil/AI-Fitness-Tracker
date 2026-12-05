@@ -7,6 +7,7 @@ import '../../ml/form_rules.dart';
 import '../../ml/models/exercise_spec.dart';
 import '../auth/services/auth_service.dart';
 import '../profile/profile_sheet.dart';
+import 'week_detail_screen.dart';
 import '../workout/screens/workout_screen.dart';
 
 /// Home dashboard and workout hub.
@@ -73,6 +74,23 @@ class _HomeScreenState extends State<HomeScreen> {
         .then((_) => _loadStats()); // Refresh after the camera screen closes
   }
 
+  void _openWeek([DateTime? day]) {
+    final navigate = widget.onNavigate;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (ctx) => WeekDetailScreen(
+          initialDay: day,
+          onOpenPlanTab: navigate == null
+              ? null
+              : () {
+                  Navigator.of(ctx).pop();
+                  navigate(3);
+                },
+        ),
+      ),
+    );
+  }
+
   // ── Derived values (UI only) ──────────────────────────────────────────────
 
   String get _firstName {
@@ -105,7 +123,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   int get _streak {
     final days = _sessions
-        .map((s) => DateTime(s.timestamp.year, s.timestamp.month, s.timestamp.day))
+        .map((s) =>
+            DateTime(s.timestamp.year, s.timestamp.month, s.timestamp.day))
         .toSet();
     final now = DateTime.now();
     var day = DateTime(now.year, now.month, now.day);
@@ -223,7 +242,8 @@ class _HomeScreenState extends State<HomeScreen> {
     final week = _thisWeek;
     final done = week.length;
     final progress = (done / _weeklyGoal).clamp(0.0, 1.0);
-    final minutes = week.fold<int>(0, (sum, s) => sum + s.durationSeconds) ~/ 60;
+    final minutes =
+        week.fold<int>(0, (sum, s) => sum + s.durationSeconds) ~/ 60;
     final kcal = week.fold<double>(0, (sum, s) => sum + s.caloriesBurned);
     final active = _activeDays;
     final todayIndex = DateTime.now().weekday - 1;
@@ -232,6 +252,7 @@ class _HomeScreenState extends State<HomeScreen> {
     return AppCard(
       highlight: true,
       padding: const EdgeInsets.all(20),
+      onTap: _openWeek,
       child: Column(
         children: [
           Row(
@@ -240,8 +261,21 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      "This Week's Progress",
+                    const Text.rich(
+                      TextSpan(
+                        text: "This Week's Progress ",
+                        children: [
+                          WidgetSpan(
+                            alignment: PlaceholderAlignment.middle,
+                            child: Icon(
+                              Icons.chevron_right_rounded,
+                              size: 20,
+                              color: AppColors.lime,
+                            ),
+                          ),
+                        ],
+                      ),
+                      semanticsLabel: "This Week's Progress, open week details",
                       style: TextStyle(
                         color: AppColors.textPrimary,
                         fontSize: 17,
@@ -310,35 +344,45 @@ class _HomeScreenState extends State<HomeScreen> {
             children: List.generate(7, (i) {
               final isActive = active.contains(i);
               final isToday = i == todayIndex;
-              return Column(
-                children: [
-                  Text(
-                    labels[i],
-                    style: TextStyle(
-                      color: isToday
-                          ? AppColors.textPrimary
-                          : AppColors.textMuted,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                    ),
+              final day = _weekStart.add(Duration(days: i));
+              return InkWell(
+                onTap: () => _openWeek(day),
+                borderRadius: BorderRadius.circular(AppRadii.small),
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+                  child: Column(
+                    children: [
+                      Text(
+                        labels[i],
+                        style: TextStyle(
+                          color: isToday
+                              ? AppColors.textPrimary
+                              : AppColors.textMuted,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color:
+                              isActive ? AppColors.lime : AppColors.surfaceHigh,
+                          border: isToday && !isActive
+                              ? Border.all(color: AppColors.lime, width: 1.5)
+                              : null,
+                        ),
+                        child: isActive
+                            ? const Icon(Icons.check_rounded,
+                                size: 18, color: AppColors.onLime)
+                            : null,
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 6),
-                  Container(
-                    width: 34,
-                    height: 34,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: isActive ? AppColors.lime : AppColors.surfaceHigh,
-                      border: isToday && !isActive
-                          ? Border.all(color: AppColors.lime, width: 1.5)
-                          : null,
-                    ),
-                    child: isActive
-                        ? const Icon(Icons.check_rounded,
-                            size: 18, color: AppColors.onLime)
-                        : null,
-                  ),
-                ],
+                ),
               );
             }),
           ),
@@ -353,8 +397,8 @@ class _HomeScreenState extends State<HomeScreen> {
           'AI form tracking', () => _startWorkout()),
       _QuickAction(Icons.restaurant_rounded, 'Log Meal', 'Track calories',
           () => widget.onNavigate?.call(2)),
-      _QuickAction(Icons.calendar_month_rounded, 'Plan Workout',
-          'AI schedule', () => widget.onNavigate?.call(3)),
+      _QuickAction(Icons.calendar_month_rounded, 'Plan Workout', 'AI schedule',
+          () => widget.onNavigate?.call(3)),
       _QuickAction(Icons.auto_awesome_rounded, 'Ask Coach', 'Chat with AI',
           () => widget.onNavigate?.call(4)),
     ];
@@ -457,7 +501,8 @@ class _HomeScreenState extends State<HomeScreen> {
             child: ColoredBox(color: AppColors.surface),
           ),
           const Positioned.fill(
-            child: LimeGlowBackdrop(center: Alignment(1.1, -0.2), intensity: 0.8),
+            child:
+                LimeGlowBackdrop(center: Alignment(1.1, -0.2), intensity: 0.8),
           ),
           Container(
             padding: const EdgeInsets.all(20),
