@@ -102,8 +102,11 @@ class _AuthScreenState extends State<AuthScreen>
           );
 
     if (result.success) {
+      // Lets the platform offer to save these credentials.
+      TextInput.finishAutofillContext();
       _onSuccess();
     } else {
+      HapticFeedback.heavyImpact();
       _setError(result.error ?? 'Authentication failed.');
     }
   }
@@ -233,7 +236,8 @@ class _AuthScreenState extends State<AuthScreen>
                     const SizedBox(height: 18),
 
                 // ── Local Account Form ────────────────────────────────────
-                Form(
+                AutofillGroup(
+                  child: Form(
                   key: _formKey,
                   child: Column(
                     children: [
@@ -243,6 +247,8 @@ class _AuthScreenState extends State<AuthScreen>
                         icon: Icons.email_outlined,
                         enabled: !_isLoading,
                         keyboardType: TextInputType.emailAddress,
+                        autofillHints: const [AutofillHints.email],
+                        textInputAction: TextInputAction.next,
                         validator: (v) {
                           if (v == null || v.trim().isEmpty) return 'Required';
                           final emailRegex = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
@@ -257,10 +263,20 @@ class _AuthScreenState extends State<AuthScreen>
                         icon: Icons.lock_outline_rounded,
                         obscure: _obscurePassword,
                         enabled: !_isLoading,
+                        autofillHints: [
+                          _isLoginMode
+                              ? AutofillHints.password
+                              : AutofillHints.newPassword,
+                        ],
+                        textInputAction: TextInputAction.done,
+                        onSubmitted: (_) => _submitLocalAuth(),
                         validator: (v) => (v == null || v.length < 6)
                             ? 'Min 6 characters'
                             : null,
                         suffixIcon: IconButton(
+                          tooltip: _obscurePassword
+                              ? 'Show password'
+                              : 'Hide password',
                           icon: Icon(
                             _obscurePassword
                                 ? Icons.visibility_off_outlined
@@ -274,6 +290,7 @@ class _AuthScreenState extends State<AuthScreen>
                       ),
                     ],
                   ),
+                ),
                 ),
 
                 const SizedBox(height: 10),
@@ -426,8 +443,14 @@ class _InputField extends StatelessWidget {
   final String? Function(String?)? validator;
   final Widget? suffixIcon;
   final TextInputType keyboardType;
+  final Iterable<String>? autofillHints;
+  final TextInputAction? textInputAction;
+  final ValueChanged<String>? onSubmitted;
 
   const _InputField({
+    this.autofillHints,
+    this.textInputAction,
+    this.onSubmitted,
     required this.controller,
     required this.label,
     required this.icon,
@@ -447,6 +470,11 @@ class _InputField extends StatelessWidget {
       enabled: enabled,
       validator: validator,
       keyboardType: keyboardType,
+      autofillHints: autofillHints,
+      textInputAction: textInputAction,
+      onFieldSubmitted: onSubmitted,
+      autocorrect: false,
+      enableSuggestions: !obscure,
       style: const TextStyle(color: AppColors.textPrimary, fontSize: 15),
       decoration: InputDecoration(
         labelText: label,
@@ -463,8 +491,11 @@ class _ErrorBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    // liveRegion: screen readers announce the error as soon as it appears.
+    return Semantics(
       key: ValueKey(message),
+      liveRegion: true,
+      child: Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
         color: AppColors.danger.withValues(alpha: 0.12),
@@ -487,6 +518,7 @@ class _ErrorBanner extends StatelessWidget {
             ),
           ),
         ],
+      ),
       ),
     );
   }

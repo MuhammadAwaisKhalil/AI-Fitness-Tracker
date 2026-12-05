@@ -3,12 +3,11 @@ import 'dart:io';
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/theme/ui_kit.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/utils/camera_utils.dart';
-import '../../../core/utils/voice_coach.dart';
 import '../../../ml/form_rules.dart';
-import '../../../ml/models/exercise_spec.dart';
 import '../../../ml/pose_service.dart';
 import '../../../ml/rep_counter.dart';
 import '../widgets/control_buttons.dart';
@@ -123,8 +122,8 @@ class _WorkoutScreenState extends State<WorkoutScreen>
     setState(() {
       _isMirrored = !_isMirrored;
       _mirrorToast = _isMirrored
-          ? '🪞 Mirror Mode: ON (Natural Reflection)'
-          : '📷 Mirror Mode: OFF (Normal Camera)';
+          ? 'Mirror on: moves like a reflection'
+          : 'Mirror off: true camera view';
     });
 
     _mirrorToastTimer?.cancel();
@@ -342,29 +341,30 @@ class _WorkoutScreenState extends State<WorkoutScreen>
       final shouldExit = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          backgroundColor: AppColors.surface,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-          title: const Text('End Current Set?',
-              style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+          title: const Text('End this set?'),
           content: Text(
-            'You completed ${_repCounter.reps} reps of ${exercises[_selectedExerciseKey]?.name ?? 'exercise'}. Would you like to finish or discard?',
-            style: const TextStyle(color: Colors.white70),
+            'You did ${_repCounter.reps} reps of '
+            '${exercises[_selectedExerciseKey]?.name ?? 'this exercise'}. '
+            'Save them first, or leave without saving?',
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, true), // Discard and exit
-              child: const Text('Discard & Exit', style: TextStyle(color: Colors.white54)),
+              style: TextButton.styleFrom(
+                foregroundColor: AppColors.textSecondary,
+              ),
+              child: const Text('Discard'),
             ),
             ElevatedButton(
               style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.lime,
-                foregroundColor: Colors.black,
+                minimumSize: const Size(0, 44),
+                padding: const EdgeInsets.symmetric(horizontal: 18),
               ),
               onPressed: () {
                 Navigator.pop(ctx, false);
                 _onFinishSet();
               },
-              child: const Text('View Summary', style: TextStyle(fontWeight: FontWeight.bold)),
+              child: const Text('Review & Save'),
             ),
           ],
         ),
@@ -406,24 +406,55 @@ class _WorkoutScreenState extends State<WorkoutScreen>
   Widget build(BuildContext context) {
     if (_errorMessage != null) {
       return Scaffold(
-        backgroundColor: Colors.black,
-        body: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24.0),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  _errorMessage!,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: AppColors.danger, fontSize: 16),
-                ),
-                const SizedBox(height: 16),
-                ElevatedButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('Return to Home'),
-                ),
-              ],
+        backgroundColor: AppColors.background,
+        body: SafeArea(
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(28.0),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const IconBadge(
+                    icon: Icons.no_photography_outlined,
+                    size: 72,
+                    color: AppColors.danger,
+                  ),
+                  const SizedBox(height: 20),
+                  const Text(
+                    "Camera isn't available",
+                    style: TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 20,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Form tracking needs the camera. Check that camera access '
+                    'is allowed for this app in your phone settings.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: AppColors.textSecondary,
+                      height: 1.4,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    _errorMessage!,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: AppColors.textMuted,
+                      fontSize: 12,
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+                  PrimaryButton(
+                    label: 'Back to Home',
+                    leadingIcon: Icons.arrow_back_rounded,
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -432,21 +463,32 @@ class _WorkoutScreenState extends State<WorkoutScreen>
 
     if (!_isCameraInitialized || _cameraController == null) {
       return Scaffold(
-        backgroundColor: Colors.black,
+        backgroundColor: AppColors.background,
         body: Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const CircularProgressIndicator(color: AppColors.lime),
-              const SizedBox(height: 16),
-              const Text(
-                'Starting Vision Camera...',
-                style: TextStyle(color: Colors.white70, fontSize: 14),
+              const BrandMark(size: 64, glow: true),
+              const SizedBox(height: 28),
+              const SizedBox(
+                width: 140,
+                child: LinearProgressIndicator(minHeight: 3),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 16),
+              Text(
+                _isSwitchingCamera ? 'Switching camera...' : 'Starting camera...',
+                style: const TextStyle(
+                  color: AppColors.textSecondary,
+                  fontSize: 14,
+                ),
+              ),
+              const SizedBox(height: 20),
               TextButton(
                 onPressed: () => Navigator.pop(context),
-                child: const Text('Cancel', style: TextStyle(color: Colors.white38)),
+                style: TextButton.styleFrom(
+                  foregroundColor: AppColors.textSecondary,
+                ),
+                child: const Text('Cancel'),
               ),
             ],
           ),
@@ -457,7 +499,13 @@ class _WorkoutScreenState extends State<WorkoutScreen>
     final ctrl = _cameraController!;
     final double simBoxBottom = _isMinimized ? 65.0 : 210.0;
 
-    return Scaffold(
+    // System back / swipe goes through the same "save or discard" check as EXIT.
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _onExitWorkout();
+      },
+      child: Scaffold(
       backgroundColor: Colors.black,
       body: GestureDetector(
         onTap: () {
@@ -470,11 +518,14 @@ class _WorkoutScreenState extends State<WorkoutScreen>
           fit: StackFit.expand,
           children: [
             // 1. Live camera preview with True 2D Horizontal Mirroring
-            Center(
-              child: Transform.scale(
-                scaleX: _isMirrored ? -1.0 : 1.0,
-                alignment: Alignment.center,
-                child: CameraPreview(ctrl),
+            // Own layer: overlays updating every frame don't repaint it.
+            RepaintBoundary(
+              child: Center(
+                child: Transform.scale(
+                  scaleX: _isMirrored ? -1.0 : 1.0,
+                  alignment: Alignment.center,
+                  child: CameraPreview(ctrl),
+                ),
               ),
             ),
 
@@ -541,31 +592,40 @@ class _WorkoutScreenState extends State<WorkoutScreen>
               Positioned(
                 top: _isMinimized ? 55 : 55,
                 left: 12,
-                child: InkWell(
+                child: Semantics(
+                  button: true,
+                  label: 'Exit workout',
+                  excludeSemantics: true,
+                  child: InkWell(
                   onTap: _onExitWorkout,
-                  borderRadius: BorderRadius.circular(20),
+                  borderRadius: BorderRadius.circular(AppRadii.pill),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    // At least 44 px tall so it is easy to hit mid-workout.
+                    constraints: const BoxConstraints(minHeight: 44),
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
                     decoration: BoxDecoration(
                       color: Colors.black.withValues(alpha: 0.70),
-                      borderRadius: BorderRadius.circular(20),
+                      borderRadius: BorderRadius.circular(AppRadii.pill),
                       border: Border.all(color: Colors.white24),
                     ),
                     child: const Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.arrow_back_ios_new, size: 12, color: Colors.white70),
-                        SizedBox(width: 4),
+                        Icon(Icons.arrow_back_ios_new,
+                            size: 14, color: Colors.white),
+                        SizedBox(width: 6),
                         Text(
                           'EXIT',
                           style: TextStyle(
                             color: Colors.white,
-                            fontSize: 10,
-                            fontWeight: FontWeight.bold,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.5,
                           ),
                         ),
                       ],
                     ),
+                  ),
                   ),
                 ),
               ),
@@ -719,34 +779,59 @@ class _WorkoutScreenState extends State<WorkoutScreen>
                           ),
                         ),
                         const SizedBox(height: 12),
-                        Container(
-                          width: 100,
-                          height: 100,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                                color: AppColors.lime, width: 3),
-                            boxShadow: [
-                              BoxShadow(
-                                color: AppColors.lime.withValues(alpha: 0.35),
-                                blurRadius: 20,
+                        // Ring drains once per second; the number pops in.
+                        SizedBox(
+                          width: 132,
+                          height: 132,
+                          child: Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              TweenAnimationBuilder<double>(
+                                key: ValueKey(_countdownSeconds),
+                                tween: Tween(begin: 1, end: 0),
+                                duration: const Duration(seconds: 1),
+                                builder: (context, v, _) => SizedBox.expand(
+                                  child: CircularProgressIndicator(
+                                    value: v,
+                                    strokeWidth: 6,
+                                    strokeCap: StrokeCap.round,
+                                    color: AppColors.lime,
+                                    backgroundColor:
+                                        Colors.white.withValues(alpha: 0.12),
+                                  ),
+                                ),
+                              ),
+                              AnimatedSwitcher(
+                                duration: const Duration(milliseconds: 260),
+                                transitionBuilder: (child, anim) =>
+                                    ScaleTransition(
+                                  scale: Tween(begin: 1.6, end: 1.0).animate(
+                                    CurvedAnimation(
+                                      parent: anim,
+                                      curve: Curves.easeOutBack,
+                                    ),
+                                  ),
+                                  child: FadeTransition(
+                                    opacity: anim,
+                                    child: child,
+                                  ),
+                                ),
+                                child: Text(
+                                  '$_countdownSeconds',
+                                  key: ValueKey(_countdownSeconds),
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 56,
+                                    fontWeight: FontWeight.w900,
+                                  ),
+                                ),
                               ),
                             ],
-                          ),
-                          child: Center(
-                            child: Text(
-                              '$_countdownSeconds',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 48,
-                                fontWeight: FontWeight.w900,
-                              ),
-                            ),
                           ),
                         ),
                         const SizedBox(height: 18),
                         const Text(
-                          'Step back into camera view...',
+                          'Step back so your whole body is in view',
                           style: TextStyle(
                             color: Colors.white70,
                             fontSize: 14,
@@ -760,6 +845,7 @@ class _WorkoutScreenState extends State<WorkoutScreen>
               ),
           ],
         ),
+      ),
       ),
     );
   }

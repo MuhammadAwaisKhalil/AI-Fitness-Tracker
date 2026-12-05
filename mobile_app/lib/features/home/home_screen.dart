@@ -6,6 +6,7 @@ import '../../core/theme/ui_kit.dart';
 import '../../ml/form_rules.dart';
 import '../../ml/models/exercise_spec.dart';
 import '../auth/services/auth_service.dart';
+import '../profile/profile_sheet.dart';
 import '../workout/screens/workout_screen.dart';
 
 /// Home dashboard and workout hub.
@@ -37,6 +38,13 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _loadStats();
+    LocalDatabase.instance.revision.addListener(_loadStats);
+  }
+
+  @override
+  void dispose() {
+    LocalDatabase.instance.revision.removeListener(_loadStats);
+    super.dispose();
   }
 
   Future<void> _loadStats() async {
@@ -62,7 +70,7 @@ class _HomeScreenState extends State<HomeScreen> {
             builder: (ctx) => WorkoutScreen(initialExerciseKey: exerciseKey),
           ),
         )
-        .then((_) => _loadStats()); // Refresh stats on return
+        .then((_) => _loadStats()); // Refresh after the camera screen closes
   }
 
   // ── Derived values (UI only) ──────────────────────────────────────────────
@@ -160,7 +168,10 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildHeader() {
+    // Name gets the full row width; the streak sits under it, so long names
+    // aren't cut off on narrow phones.
     return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Expanded(
           child: Column(
@@ -186,37 +197,23 @@ class _HomeScreenState extends State<HomeScreen> {
                   letterSpacing: -0.8,
                 ),
               ),
+              const SizedBox(height: 10),
+              Semantics(
+                label: '$_streak day streak',
+                excludeSemantics: true,
+                child: AppPill(
+                  icon: Icons.local_fire_department_rounded,
+                  label: _streak == 0
+                      ? 'Start a streak today'
+                      : '$_streak day streak',
+                ),
+              ),
             ],
           ),
         ),
-        // Streak badge
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-          decoration: BoxDecoration(
-            color: AppColors.surface,
-            borderRadius: BorderRadius.circular(AppRadii.pill),
-            border: Border.all(color: AppColors.border),
-          ),
-          child: Row(
-            children: [
-              const Icon(Icons.local_fire_department_rounded,
-                  color: AppColors.lime, size: 18),
-              const SizedBox(width: 5),
-              Text(
-                '$_streak',
-                style: const TextStyle(
-                  color: AppColors.textPrimary,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              const SizedBox(width: 3),
-              const Text(
-                'day streak',
-                style: TextStyle(color: AppColors.textSecondary, fontSize: 11.5),
-              ),
-            ],
-          ),
+        const SizedBox(width: 12),
+        ProfileAvatarButton(
+          onTap: () => showProfileSheet(context, sessions: _sessions),
         ),
       ],
     );
@@ -362,48 +359,58 @@ class _HomeScreenState extends State<HomeScreen> {
           () => widget.onNavigate?.call(4)),
     ];
 
-    return GridView.count(
-      crossAxisCount: 2,
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      mainAxisSpacing: 12,
-      crossAxisSpacing: 12,
-      childAspectRatio: 1.55,
-      children: [
-        for (var i = 0; i < actions.length; i++)
-          AppCard(
-            radius: AppRadii.tile + 4,
-            padding: const EdgeInsets.all(14),
-            onTap: actions[i].onTap,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                IconBadge(icon: actions[i].icon, size: 40, filled: i == 0),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      actions[i].title,
-                      style: const TextStyle(
-                        color: AppColors.textPrimary,
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      actions[i].subtitle,
-                      style: const TextStyle(
-                        color: AppColors.textMuted,
-                        fontSize: 11.5,
-                      ),
-                    ),
-                  ],
+    Widget tile(int i) => AppCard(
+          radius: AppRadii.tile + 4,
+          padding: const EdgeInsets.all(14),
+          onTap: actions[i].onTap,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconBadge(icon: actions[i].icon, size: 40, filled: i == 0),
+              const SizedBox(height: 12),
+              Text(
+                actions[i].title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: AppColors.textPrimary,
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w700,
                 ),
-              ],
-            ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                actions[i].subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: AppColors.textMuted,
+                  fontSize: 11.5,
+                ),
+              ),
+            ],
           ),
+        );
+
+    // Rows size to their content, so tiles never clip on small phones or
+    // with larger accessibility text.
+    Widget row(int a, int b) => IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: tile(a)),
+              const SizedBox(width: 12),
+              Expanded(child: tile(b)),
+            ],
+          ),
+        );
+
+    return Column(
+      children: [
+        row(0, 1),
+        const SizedBox(height: 12),
+        row(2, 3),
       ],
     );
   }

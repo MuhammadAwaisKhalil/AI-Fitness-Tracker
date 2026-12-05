@@ -48,7 +48,8 @@ class HudOverlay extends StatelessWidget {
         feedback.contains('hands')) {
       return AppColors.warning;
     }
-    return AppColors.info;
+    // Neutral guidance: white, like the other in-brand banners.
+    return AppColors.textPrimary;
   }
 
   Color _getStageColor(String stage) {
@@ -239,7 +240,7 @@ class HudOverlay extends StatelessWidget {
                               spec.category.label.toUpperCase(),
                               style: TextStyle(
                                 color: spec.category.color,
-                                fontSize: 9.0,
+                                fontSize: 10.5,
                                 fontWeight: FontWeight.bold,
                                 letterSpacing: 0.5,
                               ),
@@ -276,7 +277,7 @@ class HudOverlay extends StatelessWidget {
                             spec.targetMuscle,
                             style: const TextStyle(
                               color: Colors.white70,
-                              fontSize: 9.0,
+                              fontSize: 10.5,
                               fontWeight: FontWeight.w500,
                             ),
                             overflow: TextOverflow.ellipsis,
@@ -387,7 +388,7 @@ class HudOverlay extends StatelessWidget {
                               'FORM SCORE',
                               style: TextStyle(
                                 color: scoreColor.withValues(alpha: 0.9),
-                                fontSize: 8,
+                                fontSize: 10,
                                 fontWeight: FontWeight.bold,
                                 letterSpacing: 0.5,
                               ),
@@ -433,7 +434,7 @@ class HudOverlay extends StatelessWidget {
                               counter.stage.toUpperCase(),
                               style: TextStyle(
                                 color: _getStageColor(counter.stage),
-                                fontSize: 9.0,
+                                fontSize: 10.5,
                                 fontWeight: FontWeight.bold,
                                 letterSpacing: 0.8,
                               ),
@@ -456,14 +457,14 @@ class HudOverlay extends StatelessWidget {
                             const Text(
                               'DEPTH PROGRESSION',
                               style: TextStyle(
-                                  fontSize: 8,
+                                  fontSize: 10,
                                   color: Colors.white38,
                                   fontWeight: FontWeight.bold),
                             ),
                             Text(
                               '${(romProgress * 100).toInt()}%',
                               style: TextStyle(
-                                fontSize: 9,
+                                fontSize: 10.5,
                                 color: romProgress >= 0.95
                                     ? AppColors.lime
                                     : AppColors.lime,

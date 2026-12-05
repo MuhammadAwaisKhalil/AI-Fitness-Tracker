@@ -161,7 +161,8 @@ class _MovementSimulationBoxState extends State<MovementSimulationBox>
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Row(
+                    Flexible(
+                      child: Row(
                       children: [
                         Container(
                           width: 7,
@@ -183,16 +184,21 @@ class _MovementSimulationBoxState extends State<MovementSimulationBox>
                           ),
                         ),
                         const SizedBox(width: 6),
-                        Text(
-                          widget.isMaximized ? 'MOCAP AI STAGE • FULL BODY' : 'MOCAP AI',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 10,
-                            fontWeight: FontWeight.bold,
-                            letterSpacing: 0.8,
+                        Flexible(
+                          child: Text(
+                            widget.isMaximized ? 'MOCAP AI STAGE • FULL BODY' : 'MOCAP AI',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                              letterSpacing: 0.8,
+                            ),
                           ),
                         ),
                       ],
+                    ),
                     ),
                     Row(
                       mainAxisSize: MainAxisSize.min,
@@ -273,7 +279,7 @@ class _MovementSimulationBoxState extends State<MovementSimulationBox>
                           : 'FULL BODY TRACKING',
                       style: const TextStyle(
                         color: Colors.white70,
-                        fontSize: 9,
+                        fontSize: 10.5,
                         fontWeight: FontWeight.bold,
                       ),
                     ),

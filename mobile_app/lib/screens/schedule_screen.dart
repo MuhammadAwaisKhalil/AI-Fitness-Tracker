@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/theme/app_theme.dart';
 import '../core/theme/ui_kit.dart';
@@ -27,9 +28,12 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
 
   bool _isLoading = false;
   WorkoutScheduleResult? _scheduleResult;
+  final _scrollCtrl = ScrollController();
+  final _resultKey = GlobalKey();
 
   @override
   void dispose() {
+    _scrollCtrl.dispose();
     _medicalCtrl.dispose();
     super.dispose();
   }
@@ -47,11 +51,24 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
       );
 
       if (!mounted) return;
+      HapticFeedback.mediumImpact();
       setState(() {
         _scheduleResult = result;
       });
+      // Bring the new plan into view once it has been laid out.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final ctx = _resultKey.currentContext;
+        if (ctx != null && ctx.mounted) {
+          Scrollable.ensureVisible(
+            ctx,
+            duration: const Duration(milliseconds: 450),
+            curve: Curves.easeOutCubic,
+          );
+        }
+      });
     } on ApiException catch (e) {
       if (!mounted) return;
+      HapticFeedback.heavyImpact();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(e.message)),
       );
@@ -80,6 +97,8 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
       backgroundColor: AppColors.background,
       appBar: AppBar(title: const Text('Workout Plan')),
       body: ListView(
+        controller: _scrollCtrl,
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: const EdgeInsets.fromLTRB(20, 4, 20, 80),
         children: [
           const Text(
@@ -183,7 +202,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
           ),
           if (_scheduleResult != null) ...[
             const SizedBox(height: 26),
-            _PlanHeader(result: _scheduleResult!),
+            _PlanHeader(key: _resultKey, result: _scheduleResult!),
             const SizedBox(height: 14),
             if (_scheduleResult!.exercises.isEmpty)
               AppCard(
@@ -318,7 +337,7 @@ class _OptionRow extends StatelessWidget {
 
 class _PlanHeader extends StatelessWidget {
   final WorkoutScheduleResult result;
-  const _PlanHeader({required this.result});
+  const _PlanHeader({super.key, required this.result});
 
   @override
   Widget build(BuildContext context) {

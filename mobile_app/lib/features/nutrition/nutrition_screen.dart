@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/storage/local_database.dart';
 import '../../core/theme/app_theme.dart';
@@ -54,10 +55,12 @@ class _NutritionScreenState extends State<NutritionScreen>
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
     _loadBurnedCalories();
+    LocalDatabase.instance.revision.addListener(_loadBurnedCalories);
   }
 
   @override
   void dispose() {
+    LocalDatabase.instance.revision.removeListener(_loadBurnedCalories);
     _tabController.dispose();
     _foodItemCtrl.dispose();
     _foodQtyCtrl.dispose();
@@ -106,6 +109,7 @@ class _NutritionScreenState extends State<NutritionScreen>
       );
 
       if (!mounted) return;
+      HapticFeedback.mediumImpact();
       itemCtrl.clear();
       qtyCtrl.clear();
       setState(() {
@@ -121,6 +125,7 @@ class _NutritionScreenState extends State<NutritionScreen>
       );
     } on ApiException catch (e) {
       if (!mounted) return;
+      HapticFeedback.heavyImpact();
       if (e.statusCode == 400) {
         await _showRejectionDialog(e.message);
       } else {
@@ -331,6 +336,7 @@ class _NutritionScreenState extends State<NutritionScreen>
     final isFood = itemType == 'food';
 
     return ListView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: const EdgeInsets.fromLTRB(20, 16, 20, 80),
       children: [
         AppCard(
@@ -377,6 +383,8 @@ class _NutritionScreenState extends State<NutritionScreen>
                 TextFormField(
                   controller: itemController,
                   enabled: !_isSubmitting,
+                  textCapitalization: TextCapitalization.words,
+                  textInputAction: TextInputAction.next,
                   decoration: InputDecoration(
                     labelText: 'Item name',
                     hintText: itemHint,
@@ -397,6 +405,9 @@ class _NutritionScreenState extends State<NutritionScreen>
                         keyboardType: const TextInputType.numberWithOptions(
                           decimal: true,
                         ),
+                        textInputAction: TextInputAction.done,
+                        onFieldSubmitted: (_) =>
+                            _submitEntry(itemType: itemType),
                         decoration: const InputDecoration(
                           labelText: 'Quantity',
                           hintText: 'e.g. 150',

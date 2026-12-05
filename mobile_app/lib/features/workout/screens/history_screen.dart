@@ -19,10 +19,20 @@ class _HistoryScreenState extends State<HistoryScreen> {
   late Future<double> _avgScoreFuture;
   late Future<Map<String, int>> _prsFuture;
 
+  /// Built once per refresh (not in build) so rebuilds don't restart loading.
+  late Future<List<dynamic>> _allData;
+
   @override
   void initState() {
     super.initState();
     _refreshData();
+    LocalDatabase.instance.revision.addListener(_refreshData);
+  }
+
+  @override
+  void dispose() {
+    LocalDatabase.instance.revision.removeListener(_refreshData);
+    super.dispose();
   }
 
   void _refreshData() {
@@ -32,33 +42,53 @@ class _HistoryScreenState extends State<HistoryScreen> {
       _totalCaloriesFuture = LocalDatabase.instance.getTotalCaloriesBurned();
       _avgScoreFuture = LocalDatabase.instance.getAverageFormScore();
       _prsFuture = LocalDatabase.instance.getPersonalBests();
+      _allData = Future.wait([
+        _sessionsFuture,
+        _totalRepsFuture,
+        _totalCaloriesFuture,
+        _avgScoreFuture,
+        _prsFuture,
+      ]);
     });
+  }
+
+  Future<void> _pullToRefresh() async {
+    _refreshData();
+    await _allData;
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.background,
-      appBar: AppBar(
-        title: const Text('Progress'),
-        actions: [
-          IconButton(
-            tooltip: 'Refresh',
-            icon: const Icon(Icons.refresh_rounded, color: AppColors.lime),
-            onPressed: _refreshData,
-          ),
-          const SizedBox(width: 6),
-        ],
-      ),
-      body: FutureBuilder(
-        future: Future.wait([
-          _sessionsFuture,
-          _totalRepsFuture,
-          _totalCaloriesFuture,
-          _avgScoreFuture,
-          _prsFuture,
-        ]),
-        builder: (context, AsyncSnapshot<List<dynamic>> snapshot) {
+      appBar: AppBar(title: const Text('Progress')),
+      body: FutureBuilder<List<dynamic>>(
+        future: _allData,
+        builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(32),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.error_outline_rounded,
+                        color: AppColors.textMuted, size: 36),
+                    const SizedBox(height: 12),
+                    const Text(
+                      "Couldn't load your progress.",
+                      style: TextStyle(color: AppColors.textSecondary),
+                    ),
+                    const SizedBox(height: 12),
+                    TextButton(
+                      onPressed: _refreshData,
+                      child: const Text('Try again'),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }
           if (!snapshot.hasData) {
             return const Center(child: CircularProgressIndicator());
           }
@@ -69,7 +99,12 @@ class _HistoryScreenState extends State<HistoryScreen> {
           final avgScore = snapshot.data![3] as double;
           final prs = snapshot.data![4] as Map<String, int>;
 
-          return ListView(
+          return RefreshIndicator(
+            onRefresh: _pullToRefresh,
+            color: AppColors.onLime,
+            backgroundColor: AppColors.lime,
+            child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(20, 4, 20, 80),
             children: [
               // Hero metrics
@@ -165,6 +200,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
               else
                 ...sessions.map(_sessionCard),
             ],
+          ),
           );
         },
       ),

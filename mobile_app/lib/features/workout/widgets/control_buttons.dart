@@ -289,7 +289,7 @@ class _ControlButtonsState extends State<ControlButtons> {
                                   color: isSelected
                                       ? _selectedCategory.color
                                       : Colors.white38,
-                                  fontSize: 9.0,
+                                  fontSize: 10.5,
                                   fontWeight: FontWeight.w500,
                                 ),
                               ),
@@ -320,8 +320,11 @@ class _ControlButtonsState extends State<ControlButtons> {
                           borderRadius: BorderRadius.circular(12),
                         ),
                       ),
-                      child: const Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
+                      // Shrinks instead of overflowing on narrow phones.
+                      child: const FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Row(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(Icons.flag_circle, size: 16),
                           SizedBox(width: 5),
@@ -334,6 +337,7 @@ class _ControlButtonsState extends State<ControlButtons> {
                             ),
                           ),
                         ],
+                      ),
                       ),
                     ),
                   ),
