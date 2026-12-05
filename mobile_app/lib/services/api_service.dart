@@ -122,6 +122,12 @@ class ApiService {
 
   static const Duration _timeout = Duration(seconds: 20);
 
+  /// AI endpoints can need several Gemini calls (tool use, backup model).
+  /// The server gives up after 45 s (LLM_DEADLINE_SECONDS in llm_service.py)
+  /// and saves nothing in that case, so this must stay above 45 s: the app
+  /// then always hears the server's real answer instead of timing out first.
+  static const Duration _aiTimeout = Duration(seconds: 60);
+
   Future<Map<String, String>> _authHeaders() async {
     final token = AuthService.instance.token ?? await TokenStorage.getToken();
     if (token == null || token.isEmpty) {
@@ -178,7 +184,7 @@ class ApiService {
               'item_type': itemType,
             }),
           )
-          .timeout(_timeout);
+          .timeout(_aiTimeout);
 
       if (response.statusCode == 201 || response.statusCode == 200) {
         return NutritionLogResult.fromJson(
@@ -189,6 +195,55 @@ class ApiService {
       throw ApiException(
         response.statusCode,
         _extractErrorMessage(response, 'Failed to log nutrition item.'),
+      );
+    } on ApiException {
+      rethrow;
+    } on TimeoutException {
+      throw const ApiException(408, 'Request timed out. Check your connection.');
+    } catch (e) {
+      throw ApiException(500, 'Network error: $e');
+    }
+  }
+
+  /// `POST /coach/workout/log`
+  ///
+  /// Saves a finished camera-tracked set on the server so the AI Coach can
+  /// see it in the user's workout history. Returns the server-side id.
+  Future<int> logWorkout({
+    required String exerciseName,
+    required int totalReps,
+    required int durationSeconds,
+    required double caloriesBurned,
+  }) async {
+    final payload = <String, dynamic>{
+      'exercise_name': exerciseName,
+      if (totalReps > 0) 'reps': totalReps,
+      if (durationSeconds > 0) 'duration_minutes': durationSeconds / 60.0,
+      'calories_burned': caloriesBurned.round().clamp(0, 5000),
+    };
+    if (!payload.containsKey('reps') &&
+        !payload.containsKey('duration_minutes')) {
+      throw const ApiException(400, 'This set has no reps or duration to save.');
+    }
+
+    try {
+      final headers = await _authHeaders();
+      final response = await http
+          .post(
+            Uri.parse(ApiConfig.workoutLogUrl),
+            headers: headers,
+            body: jsonEncode(payload),
+          )
+          .timeout(_timeout);
+
+      if (response.statusCode == 201 || response.statusCode == 200) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        return (data['id'] as num).toInt();
+      }
+
+      throw ApiException(
+        response.statusCode,
+        _extractErrorMessage(response, 'Failed to save workout.'),
       );
     } on ApiException {
       rethrow;
@@ -222,7 +277,7 @@ class ApiService {
             headers: headers,
             body: jsonEncode(payload),
           )
-          .timeout(_timeout);
+          .timeout(_aiTimeout);
 
       if (response.statusCode == 201 || response.statusCode == 200) {
         return WorkoutScheduleResult.fromJson(
@@ -253,7 +308,7 @@ class ApiService {
             headers: headers,
             body: jsonEncode({'message': message}),
           )
-          .timeout(_timeout);
+          .timeout(_aiTimeout);
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;

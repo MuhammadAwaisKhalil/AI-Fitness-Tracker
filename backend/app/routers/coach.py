@@ -5,6 +5,7 @@ All endpoints are secured via OAuth2PasswordBearer (get_current_user).
 LLM calls are delegated to `app.services.llm_service`.
 """
 
+import asyncio
 from datetime import datetime, timezone
 from typing import Any
 
@@ -15,9 +16,17 @@ from sqlalchemy.orm import Session
 
 from app.auth_utils import get_current_user
 from app.db.database import get_db
-from app.db.models import ChatMessage, NutritionLog, User, UserProfile, WorkoutSchedule
+from app.db.models import (
+    ChatMessage,
+    NutritionLog,
+    User,
+    UserProfile,
+    WorkoutLog,
+    WorkoutSchedule,
+)
 from app.services.coach_tools import CoachToolExecutor
 from app.services.llm_service import (
+    LLM_DEADLINE_SECONDS,
     chat_with_coach,
     evaluate_nutrition,
     generate_schedule,
@@ -28,10 +37,20 @@ from app.utils.schemas import (
     NutritionLogRequest,
     NutritionLogResponse,
     ScheduleRequest,
+    WorkoutLogRequest,
+    WorkoutLogResponse,
     WorkoutScheduleResponse,
 )
 
 router = APIRouter()
+
+
+def _too_slow(service: str) -> HTTPException:
+    """504 for an AI call that hit LLM_DEADLINE_SECONDS. Routes save nothing in that case."""
+    return HTTPException(
+        status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+        detail=f"{service} took too long to respond. Nothing was saved, please try again.",
+    )
 
 
 def _build_profile_context(db: Session, user_id: int) -> dict[str, Any]:
@@ -64,12 +83,17 @@ async def log_nutrition(
 ) -> NutritionLog:
     """Validate a consumable item via the Nutrition Agent, then persist to NutritionLog."""
     try:
-        validation = await evaluate_nutrition(
-            item=body.item,
-            quantity=body.quantity,
-            unit=body.unit,
-            item_type=body.item_type,
+        validation = await asyncio.wait_for(
+            evaluate_nutrition(
+                item=body.item,
+                quantity=body.quantity,
+                unit=body.unit,
+                item_type=body.item_type,
+            ),
+            timeout=LLM_DEADLINE_SECONDS,
         )
+    except asyncio.TimeoutError as exc:
+        raise _too_slow("The AI Nutrition service") from exc
     except genai_errors.APIError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -97,6 +121,31 @@ async def log_nutrition(
 
 
 @router.post(
+    "/workout/log",
+    response_model=WorkoutLogResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Save a completed workout (e.g. a camera-tracked set from the app)",
+)
+def log_workout(
+    body: WorkoutLogRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> WorkoutLog:
+    """Persist a finished workout so the AI Coach's history tools can see it."""
+    entry = WorkoutLog(
+        user_id=current_user.id,
+        exercise_name=body.exercise_name,
+        reps=body.reps,
+        duration_minutes=body.duration_minutes,
+        calories_burned=body.calories_burned,
+    )
+    db.add(entry)
+    db.commit()
+    db.refresh(entry)
+    return entry
+
+
+@router.post(
     "/schedule/generate",
     response_model=WorkoutScheduleResponse,
     status_code=status.HTTP_201_CREATED,
@@ -110,7 +159,12 @@ async def create_workout_schedule(
     """Fetch user's Hot Context profile, generate a workout plan via LLM, and save to DB."""
     profile_context = _build_profile_context(db, current_user.id)
     try:
-        exercises = await generate_schedule(profile_context, body)
+        exercises = await asyncio.wait_for(
+            generate_schedule(profile_context, body),
+            timeout=LLM_DEADLINE_SECONDS,
+        )
+    except asyncio.TimeoutError as exc:
+        raise _too_slow("The AI Schedule service") from exc
     except genai_errors.APIError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -174,12 +228,18 @@ async def coach_chat(
     # together with the chat messages, or discarded if the LLM call fails.
     tools = CoachToolExecutor(db, current_user.id)
     try:
-        reply = await chat_with_coach(
-            profile_context,
-            body.message,
-            previous_messages,
-            tools,
+        reply = await asyncio.wait_for(
+            chat_with_coach(
+                profile_context,
+                body.message,
+                previous_messages,
+                tools,
+            ),
+            timeout=LLM_DEADLINE_SECONDS,
         )
+    except asyncio.TimeoutError as exc:
+        db.rollback()
+        raise _too_slow("The AI Coach") from exc
     except genai_errors.APIError as exc:
         db.rollback()
         raise HTTPException(
