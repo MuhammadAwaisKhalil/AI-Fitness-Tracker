@@ -49,6 +49,16 @@ MAX_TOOL_ROUNDS = 5  # model -> tools -> model round trips allowed per chat turn
 # the app always receives the server's real answer instead of timing out first.
 LLM_DEADLINE_SECONDS = 45
 
+# Inside that deadline, the primary chat model gets this long (all tool rounds
+# included). If it is still working, the chat switches to the fallback model,
+# which then has the rest of the deadline (about 25 s). Without this, a slow but
+# not failing primary used the whole deadline and the fallback never ran.
+PRIMARY_CHAT_TIMEOUT_SECONDS = 20
+
+# Creating the prompt cache also counts against the deadline, so cap it. If it
+# is slower than this, the request goes ahead without the cache.
+CACHE_CREATE_TIMEOUT_SECONDS = 5
+
 _NUTRITION_SYSTEM_INSTRUCTION = (
     "You are a strict calorie calculator. If input is not a real consumable, "
     "set is_consumable=False with a rejection_reason. Otherwise, calculate calories."
@@ -116,14 +126,26 @@ async def _get_coach_cache_name(client: genai.Client) -> str | None:
         if now < _next_cache_attempt:
             return None
         try:
-            cache = await client.aio.caches.create(
-                model=COACH_MODEL,
-                config=types.CreateCachedContentConfig(
-                    system_instruction=_CHAT_SYSTEM_INSTRUCTION,
-                    tools=[_COACH_TOOL],
-                    ttl=f"{COACH_CACHE_TTL_SECONDS}s",
+            cache = await asyncio.wait_for(
+                client.aio.caches.create(
+                    model=COACH_MODEL,
+                    config=types.CreateCachedContentConfig(
+                        system_instruction=_CHAT_SYSTEM_INSTRUCTION,
+                        tools=[_COACH_TOOL],
+                        ttl=f"{COACH_CACHE_TTL_SECONDS}s",
+                    ),
                 ),
+                timeout=CACHE_CREATE_TIMEOUT_SECONDS,
             )
+        except asyncio.TimeoutError:
+            _next_cache_attempt = now + COACH_CACHE_RETRY_SECONDS
+            logger.error(
+                "Creating the Gemini coach prompt cache took over %ds; continuing "
+                "without it (next try in %ds).",
+                CACHE_CREATE_TIMEOUT_SECONDS,
+                COACH_CACHE_RETRY_SECONDS,
+            )
+            return None
         except Exception as exc:
             _next_cache_attempt = now + COACH_CACHE_RETRY_SECONDS
             logger.error(
@@ -293,8 +315,21 @@ async def chat_with_coach(
                 if cache_name is not None
                 else _UNCACHED_CHAT_CONFIG
             )
+            return await asyncio.wait_for(
+                _generate_with_tools(
+                    client, COACH_MODEL, contents, primary_config, tools
+                ),
+                timeout=PRIMARY_CHAT_TIMEOUT_SECONDS,
+            )
+        except asyncio.TimeoutError:
+            logger.warning(
+                "Primary chat model (%s) was too slow (over %ds). Falling back to %s.",
+                COACH_MODEL,
+                PRIMARY_CHAT_TIMEOUT_SECONDS,
+                FALLBACK_CHAT_MODEL,
+            )
             return await _generate_with_tools(
-                client, COACH_MODEL, contents, primary_config, tools
+                client, FALLBACK_CHAT_MODEL, contents, _UNCACHED_CHAT_CONFIG, tools
             )
         except Exception as exc:
             # A 4xx (other than rate limiting) can mean Gemini no longer has the
