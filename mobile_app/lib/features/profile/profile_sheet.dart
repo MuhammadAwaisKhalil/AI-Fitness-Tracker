@@ -6,6 +6,7 @@ import '../../core/storage/local_database.dart';
 import '../../core/storage/plan_store.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/ui_kit.dart';
+import '../../core/utils/voice_coach.dart';
 import '../../providers/chat_provider.dart';
 import '../auth/services/auth_service.dart';
 
@@ -59,6 +60,7 @@ Future<void> showProfileSheet(
   required List<WorkoutSession> sessions,
 }) {
   HapticFeedback.selectionClick();
+  VoiceCoach.instance.init(); // load the saved voice setting for the switch
   return showModalBottomSheet<void>(
     context: context,
     backgroundColor: Colors.transparent,
@@ -218,7 +220,9 @@ class _ProfileSheet extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 12),
+          const _VoiceFeedbackTile(),
+          const SizedBox(height: 16),
           OutlinedButton.icon(
             onPressed: () => _confirmLogOut(context),
             style: OutlinedButton.styleFrom(
@@ -229,6 +233,46 @@ class _ProfileSheet extends StatelessWidget {
             label: const Text('Log out'),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _VoiceFeedbackTile extends StatelessWidget {
+  const _VoiceFeedbackTile();
+
+  @override
+  Widget build(BuildContext context) {
+    final coach = VoiceCoach.instance;
+    return ValueListenableBuilder<bool>(
+      valueListenable: coach.voiceEnabled,
+      builder: (_, on, __) => AppCard(
+        padding: const EdgeInsets.fromLTRB(14, 6, 8, 6),
+        child: SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          value: on,
+          onChanged: coach.setVoiceEnabled,
+          activeThumbColor: AppColors.onLime,
+          activeTrackColor: AppColors.lime,
+          secondary: IconBadge(
+            icon: on
+                ? Icons.record_voice_over_rounded
+                : Icons.voice_over_off_rounded,
+            size: 40,
+          ),
+          title: const Text(
+            'Voice feedback',
+            style: TextStyle(
+              color: AppColors.textPrimary,
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          subtitle: const Text(
+            'Counts reps and calls out form tips during workouts',
+            style: TextStyle(color: AppColors.textSecondary, fontSize: 12.5),
+          ),
+        ),
       ),
     );
   }

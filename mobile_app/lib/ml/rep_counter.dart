@@ -124,6 +124,7 @@ class RepCounter {
     final side = pickSide(joints);
     if (side == null) {
       feedback = 'Step back so your body is fully in view';
+      VoiceCoach.instance.onNotInView();
       return this;
     }
 
@@ -161,9 +162,11 @@ class RepCounter {
     final bool inHoldRange = curAngle >= spec.extended - 15.0;
 
     if (!inHoldRange || hasWarning) {
+      final wasHolding = stage == 'holding';
       stage = 'break';
       if (!hasWarning) {
         feedback = 'Form lost! Re-align to resume timer';
+        if (wasHolding) VoiceCoach.instance.onHoldBroken();
       }
       _lastHoldTick = null;
     } else {
@@ -213,7 +216,7 @@ class RepCounter {
           reps += 1;
           partialReps += 1;
           feedback = spec.partialMsg;
-          VoiceCoach.instance.onPartialRep();
+          VoiceCoach.instance.onPartialRep(spec.partialMsg);
         }
         _recalculateFormScore();
         stage = 'extended';

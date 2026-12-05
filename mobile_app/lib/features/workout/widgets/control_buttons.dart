@@ -112,19 +112,29 @@ class _ControlButtonsState extends State<ControlButtons> {
                     tooltip: 'Toggle Mirror Reflection',
                     onPressed: widget.onToggleMirror,
                   ),
-                  _compactIconButton(
-                    icon: VoiceCoach.instance.isMuted
-                        ? Icons.volume_off
-                        : Icons.volume_up,
-                    color: VoiceCoach.instance.isMuted
-                        ? Colors.white38
-                        : AppColors.lime,
-                    tooltip: 'Mute / Audio',
-                    onPressed: () {
-                      setState(() {
-                        VoiceCoach.instance.toggleMute();
-                      });
-                    },
+                  ValueListenableBuilder<bool>(
+                    valueListenable: VoiceCoach.instance.voiceEnabled,
+                    builder: (_, on, __) => _compactIconButton(
+                      icon: on
+                          ? Icons.record_voice_over_rounded
+                          : Icons.voice_over_off_rounded,
+                      color: on ? AppColors.lime : Colors.white38,
+                      tooltip: on
+                          ? 'Voice feedback on (tap to turn off)'
+                          : 'Voice feedback off (tap to turn on)',
+                      onPressed: () {
+                        final turningOn = !on;
+                        VoiceCoach.instance.setVoiceEnabled(turningOn);
+                        ScaffoldMessenger.of(context)
+                          ..hideCurrentSnackBar()
+                          ..showSnackBar(SnackBar(
+                            duration: const Duration(milliseconds: 1400),
+                            content: Text(turningOn
+                                ? 'Voice feedback on'
+                                : 'Voice feedback off'),
+                          ));
+                      },
+                    ),
                   ),
                   if (widget.onSwitchCamera != null)
                     _compactIconButton(
@@ -363,19 +373,29 @@ class _ControlButtonsState extends State<ControlButtons> {
                   ),
 
                   // AUDIO TOGGLE
-                  _compactIconButton(
-                    icon: VoiceCoach.instance.isMuted
-                        ? Icons.volume_off
-                        : Icons.volume_up,
-                    color: VoiceCoach.instance.isMuted
-                        ? Colors.white38
-                        : AppColors.lime,
-                    tooltip: 'Voice / Audio Cues',
-                    onPressed: () {
-                      setState(() {
-                        VoiceCoach.instance.toggleMute();
-                      });
-                    },
+                  ValueListenableBuilder<bool>(
+                    valueListenable: VoiceCoach.instance.voiceEnabled,
+                    builder: (_, on, __) => _compactIconButton(
+                      icon: on
+                          ? Icons.record_voice_over_rounded
+                          : Icons.voice_over_off_rounded,
+                      color: on ? AppColors.lime : Colors.white38,
+                      tooltip: on
+                          ? 'Voice feedback on (tap to turn off)'
+                          : 'Voice feedback off (tap to turn on)',
+                      onPressed: () {
+                        final turningOn = !on;
+                        VoiceCoach.instance.setVoiceEnabled(turningOn);
+                        ScaffoldMessenger.of(context)
+                          ..hideCurrentSnackBar()
+                          ..showSnackBar(SnackBar(
+                            duration: const Duration(milliseconds: 1400),
+                            content: Text(turningOn
+                                ? 'Voice feedback on'
+                                : 'Voice feedback off'),
+                          ));
+                      },
+                    ),
                   ),
 
                   // SWITCH CAMERA

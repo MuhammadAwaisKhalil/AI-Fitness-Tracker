@@ -4,6 +4,7 @@ import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/ui_kit.dart';
+import '../../../core/utils/voice_coach.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/utils/camera_utils.dart';
@@ -81,6 +82,7 @@ class _WorkoutScreenState extends State<WorkoutScreen>
     _selectedExerciseKey = widget.initialExerciseKey;
     _poseService = PoseService();
     _repCounter = RepCounter(exercises[_selectedExerciseKey] ?? exercises['1']!);
+    VoiceCoach.instance.init(); // loads the on/off setting, warms up speech
     // Opening the camera blocks the platform thread for a moment; doing it
     // while the page slides in made the transition freeze. Wait for it.
     WidgetsBinding.instance.addPostFrameCallback((_) => _initAfterTransition());
@@ -110,14 +112,18 @@ class _WorkoutScreenState extends State<WorkoutScreen>
     _countdownTimer?.cancel();
     _countdownSeconds = 3;
     _isCountingDown = true;
+    VoiceCoach.instance.onCountdown(_countdownSeconds);
 
     _countdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (!mounted) return;
       if (_countdownSeconds > 1) {
         HapticFeedback.selectionClick();
         setState(() => _countdownSeconds--);
+        VoiceCoach.instance.onCountdown(_countdownSeconds);
       } else {
-        HapticFeedback.mediumImpact();
+        VoiceCoach.instance.onStart(
+          exercises[_selectedExerciseKey]?.name ?? 'your set',
+        );
         timer.cancel();
         setState(() {
           _isCountingDown = false;
@@ -168,6 +174,7 @@ class _WorkoutScreenState extends State<WorkoutScreen>
     _countdownTimer?.cancel();
     _switchPromptTimer?.cancel();
     _mirrorToastTimer?.cancel();
+    VoiceCoach.instance.stop();
 
     final ctrl = _cameraController;
     _cameraController = null;
@@ -324,6 +331,9 @@ class _WorkoutScreenState extends State<WorkoutScreen>
         _selectedExerciseKey = key;
         _repCounter.switchExercise(exercises[key]!);
       });
+      if (!_isCountingDown) {
+        VoiceCoach.instance.onExerciseSwitched(exercises[key]!.name);
+      }
       _triggerSwitchCue();
     }
   }
@@ -342,6 +352,10 @@ class _WorkoutScreenState extends State<WorkoutScreen>
 
   void _onFinishSet() {
     final currentSpec = exercises[_selectedExerciseKey]!;
+    VoiceCoach.instance.onSetFinished(
+      _repCounter.reps,
+      currentSpec.isHoldBased,
+    );
     showDialog(
       context: context,
       barrierDismissible: true,
