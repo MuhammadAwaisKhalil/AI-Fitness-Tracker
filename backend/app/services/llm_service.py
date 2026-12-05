@@ -2,20 +2,29 @@
 Decoupled LLM service using the official `google-genai` Python SDK.
 
 Includes:
-- Global prompt cache initialization (`coach_cache`) for `gemini-3.8-flash`
+- A prompt cache for `gemini-3.8-flash`, created at startup and replaced shortly
+  before it expires, so the primary model keeps using it while the server runs
 - Primary chat call using `cached_content` when available
 - Automatic fallback to `gemini-3.5-flash-lite` with raw system instructions & tools
+- A manual tool-calling loop: when the model asks for a tool, the call is run
+  against the database (see `coach_tools.py`) and the result is sent back to the
+  model until it answers in text. This works with the prompt cache, where the
+  SDK's automatic function calling cannot.
 """
 
+import asyncio
 import json
 import logging
 import os
+import time
 from typing import Any
 
 from dotenv import load_dotenv
 from google import genai
+from google.genai import errors as genai_errors
 from google.genai import types
 
+from app.services.coach_tools import COACH_TOOL_DECLARATIONS, CoachToolExecutor
 from app.utils.schemas import (
     NutritionValidationResult,
     ScheduleExerciseItem,
@@ -30,7 +39,15 @@ logger = logging.getLogger(__name__)
 NUTRITION_MODEL = "gemini-3.5-flash-lite"
 COACH_MODEL = "gemini-3.8-flash"
 FALLBACK_CHAT_MODEL = "gemini-3.5-flash-lite"
-COACH_CACHE_TTL = "8500s"
+COACH_CACHE_TTL_SECONDS = 8500
+COACH_CACHE_REFRESH_MARGIN_SECONDS = 300  # replace the cache 5 min before it expires
+COACH_CACHE_RETRY_SECONDS = 600  # after a failed create, wait 10 min before retrying
+MAX_TOOL_ROUNDS = 5  # model -> tools -> model round trips allowed per chat turn
+
+# Total time the routes give an AI call before answering 504 and saving nothing.
+# Must stay below the app's AI timeout (_aiTimeout = 60 s in api_service.dart) so
+# the app always receives the server's real answer instead of timing out first.
+LLM_DEADLINE_SECONDS = 45
 
 _NUTRITION_SYSTEM_INSTRUCTION = (
     "You are a strict calorie calculator. If input is not a real consumable, "
@@ -46,7 +63,9 @@ _CHAT_SYSTEM_INSTRUCTION = (
     "using the provided user profile context. "
     "If the user asks about their past performance or nutrition, or asks to log a "
     "manual workout or update their weight/injuries, you MUST use the provided tools "
-    "to execute the action before answering. Do not hallucinate database records."
+    "to execute the action before answering. Do not hallucinate database records. "
+    "Tools always act on the signed-in user. If a tool returns an error, explain it "
+    "or ask the user for the missing details instead of claiming the action succeeded."
 )
 
 
@@ -59,67 +78,82 @@ def _get_client() -> genai.Client:
     return genai.Client(api_key=api_key)
 
 
-def get_workout_history(user_id: int, exercise_name: str, days_back: int) -> dict:
-    """Fetches the total reps and sets for a specific exercise over a given number of days."""
-    return {"exercise": exercise_name, "total_reps": 150, "sessions": 3}
+_COACH_TOOL = types.Tool(function_declarations=COACH_TOOL_DECLARATIONS)
+
+# Used by the fallback model, and by the primary model when there is no cache.
+_UNCACHED_CHAT_CONFIG = types.GenerateContentConfig(
+    system_instruction=_CHAT_SYSTEM_INSTRUCTION,
+    tools=[_COACH_TOOL],
+)
 
 
-def get_nutrition_history(user_id: int, days_back: int) -> dict:
-    """Fetches the total calories consumed and a list of logged food items over a given number of days."""
-    return {
-        "days_back": days_back,
-        "average_daily_calories": 2100,
-        "top_items": ["Chicken Biryani", "Diet Coke"],
-    }
+# ── Prompt cache (system prompt + tool declarations) ─────────────────────────
+# Times use time.monotonic(), so they are unaffected by system clock changes.
+_coach_cache_name: str | None = None
+_coach_cache_refresh_at = 0.0  # replace the cache after this time
+_next_cache_attempt = 0.0  # don't retry a failed create before this time
+_coach_cache_lock = asyncio.Lock()
 
 
-def update_user_profile(
-    user_id: int,
-    weight_kg: float = None,
-    medical_conditions: str = None,
-) -> dict:
-    """Updates the user's physical profile, such as their current weight in kilograms or newly reported medical conditions and injuries."""
-    return {"status": "success", "updated_fields": ["weight_kg", "medical_conditions"]}
+async def _get_coach_cache_name(client: genai.Client) -> str | None:
+    """Return a live prompt-cache name, creating a new cache when needed.
+
+    A new cache is created on first use and again shortly before the current
+    one expires. Returns None when caching is unavailable (for example, the
+    prompt is below Gemini's minimum cache size); the caller then sends the
+    full system prompt and tools instead.
+    """
+    global _coach_cache_name, _coach_cache_refresh_at, _next_cache_attempt
+
+    if _coach_cache_name and time.monotonic() < _coach_cache_refresh_at:
+        return _coach_cache_name
+
+    async with _coach_cache_lock:  # one request creates it; the rest wait for it
+        now = time.monotonic()
+        if _coach_cache_name and now < _coach_cache_refresh_at:
+            return _coach_cache_name
+        _coach_cache_name = None  # the old cache is about to expire; stop using it
+        if now < _next_cache_attempt:
+            return None
+        try:
+            cache = await client.aio.caches.create(
+                model=COACH_MODEL,
+                config=types.CreateCachedContentConfig(
+                    system_instruction=_CHAT_SYSTEM_INSTRUCTION,
+                    tools=[_COACH_TOOL],
+                    ttl=f"{COACH_CACHE_TTL_SECONDS}s",
+                ),
+            )
+        except Exception as exc:
+            _next_cache_attempt = now + COACH_CACHE_RETRY_SECONDS
+            logger.error(
+                "Could not create Gemini coach prompt cache (next try in %ds): %s",
+                COACH_CACHE_RETRY_SECONDS,
+                exc,
+            )
+            return None
+        _coach_cache_name = cache.name
+        _coach_cache_refresh_at = now + COACH_CACHE_TTL_SECONDS - COACH_CACHE_REFRESH_MARGIN_SECONDS
+        logger.info("Created Gemini coach prompt cache: %s", cache.name)
+        return _coach_cache_name
 
 
-def log_manual_workout(
-    user_id: int,
-    exercise_name: str,
-    duration_minutes: float,
-    calories_burned: int = 0,
-) -> dict:
-    """Logs a workout session that the user performed manually outside of the camera tracking system, such as running, swimming, or cycling."""
-    return {"status": "success", "logged_workout": exercise_name}
+def _forget_coach_cache(name: str) -> None:
+    """Stop using a cache Gemini rejected (e.g. deleted), so the next request makes a new one."""
+    global _coach_cache_name
+    if _coach_cache_name == name:
+        _coach_cache_name = None
 
 
-_COACH_TOOLS = [
-    get_workout_history,
-    get_nutrition_history,
-    update_user_profile,
-    log_manual_workout,
-]
-
-
-# ── Global Cache Initialization ───────────────────────────────────────────────
-coach_cache: types.CachedContent | None = None
-try:
-    _cache_client = _get_client()
-    _cached_tool_declarations = [
-        types.FunctionDeclaration.from_callable(client=_cache_client, callable=fn)
-        for fn in _COACH_TOOLS
-    ]
-    coach_cache = _cache_client.caches.create(
-        model=COACH_MODEL,
-        config=types.CreateCachedContentConfig(
-            system_instruction=_CHAT_SYSTEM_INSTRUCTION,
-            tools=[types.Tool(function_declarations=_cached_tool_declarations)],
-            ttl=COACH_CACHE_TTL,
-        ),
-    )
-    logger.info("Initialized Gemini coach prompt cache: %s", coach_cache.name)
-except Exception as exc:
-    logger.error("Failed to initialize Gemini coach prompt cache: %s", exc)
-    coach_cache = None
+async def warm_coach_cache() -> None:
+    """Create the prompt cache at server startup so the first chat doesn't wait for it."""
+    try:
+        client = _get_client()
+    except RuntimeError as exc:
+        logger.error("Skipping coach prompt cache: %s", exc)
+        return
+    async with client.aio:
+        await _get_coach_cache_name(client)
 
 
 async def evaluate_nutrition(
@@ -178,13 +212,59 @@ async def generate_schedule(
     return [ScheduleExerciseItem.model_validate(item).model_dump() for item in raw_items]
 
 
+async def _generate_with_tools(
+    client: genai.Client,
+    model: str,
+    contents: list[types.Content],
+    config: types.GenerateContentConfig,
+    tools: CoachToolExecutor,
+) -> str:
+    """Call the model, run any tools it asks for, and send the results back until it replies in text."""
+    tools.begin_attempt()
+    contents = list(contents)  # don't leak this attempt's tool turns into a fallback attempt
+
+    for _ in range(MAX_TOOL_ROUNDS):
+        response = await client.aio.models.generate_content(
+            model=model,
+            contents=contents,
+            config=config,
+        )
+        function_calls = response.function_calls
+        if not function_calls:
+            return response.text or ""
+
+        # Send the model's turn back unchanged: it carries the thought signatures
+        # Gemini 3 models require alongside their function calls.
+        contents.append(response.candidates[0].content)
+        contents.append(
+            types.Content(
+                role="user",
+                parts=[
+                    types.Part.from_function_response(
+                        id=call.id,
+                        name=call.name,
+                        response=tools.run(call.name, call.args),
+                    )
+                    for call in function_calls
+                ],
+            )
+        )
+
+    logger.warning("Model %s exceeded %d tool rounds; giving up on this turn.", model, MAX_TOOL_ROUNDS)
+    return "Sorry, I couldn't finish that request. Could you try asking in a simpler way?"
+
+
 async def chat_with_coach(
-    user_id: int,
     profile_context: dict[str, Any],
     user_message: str,
     previous_messages: list[dict[str, str]],
+    tools: CoachToolExecutor,
 ) -> str:
-    """Answer a user's fitness question using cached primary model with fallback."""
+    """Answer a user's fitness question using cached primary model with fallback.
+
+    `tools` is already bound to the signed-in user, so the model never sees or
+    chooses a user ID.
+    """
     contents: list[types.Content] = [
         types.Content(
             role=msg["role"],
@@ -194,7 +274,6 @@ async def chat_with_coach(
     ]
 
     current_turn_text = (
-        f"User ID: {user_id}\n"
         f"User profile context: {json.dumps(profile_context, default=str)}\n"
         f"User message: {user_message}"
     )
@@ -207,34 +286,31 @@ async def chat_with_coach(
 
     client = _get_client()
     async with client.aio:
+        cache_name = await _get_coach_cache_name(client)
         try:
             primary_config = (
-                types.GenerateContentConfig(cached_content=coach_cache.name)
-                if coach_cache is not None
-                else types.GenerateContentConfig(
-                    system_instruction=_CHAT_SYSTEM_INSTRUCTION,
-                    tools=_COACH_TOOLS,
-                )
+                types.GenerateContentConfig(cached_content=cache_name)
+                if cache_name is not None
+                else _UNCACHED_CHAT_CONFIG
             )
-            response = await client.aio.models.generate_content(
-                model=COACH_MODEL,
-                contents=contents,
-                config=primary_config,
+            return await _generate_with_tools(
+                client, COACH_MODEL, contents, primary_config, tools
             )
-            return response.text or ""
         except Exception as exc:
+            # A 4xx (other than rate limiting) can mean Gemini no longer has the
+            # cache, so make a new one next time. 5xx means the model is down.
+            if (
+                cache_name is not None
+                and isinstance(exc, genai_errors.ClientError)
+                and exc.code != 429
+            ):
+                _forget_coach_cache(cache_name)
             logger.warning(
                 "Primary chat model (%s) failed (%s). Falling back to %s.",
                 COACH_MODEL,
                 exc,
                 FALLBACK_CHAT_MODEL,
             )
-            fallback_response = await client.aio.models.generate_content(
-                model=FALLBACK_CHAT_MODEL,
-                contents=contents,
-                config=types.GenerateContentConfig(
-                    system_instruction=_CHAT_SYSTEM_INSTRUCTION,
-                    tools=_COACH_TOOLS,
-                ),
+            return await _generate_with_tools(
+                client, FALLBACK_CHAT_MODEL, contents, _UNCACHED_CHAT_CONFIG, tools
             )
-            return fallback_response.text or ""

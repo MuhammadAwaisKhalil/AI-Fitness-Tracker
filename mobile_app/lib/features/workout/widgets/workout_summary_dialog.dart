@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../core/storage/local_database.dart';
+import '../../../services/api_service.dart';
 
 /// Modal dialog presented after finishing an exercise set.
 /// Displays AI Form Diagnosis, Rep breakdown, and saves to history.
@@ -231,12 +232,36 @@ class WorkoutSummaryDialog extends StatelessWidget {
                         );
                         await LocalDatabase.instance.saveSession(session);
                         onSaved();
-                        if (context.mounted) {
-                          Navigator.of(context).pop();
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Workout saved to History!'),
-                              backgroundColor: Color(0xFF1E1E1E),
+                        if (!context.mounted) return;
+
+                        // The app-level messenger outlives this dialog, so it can
+                        // still report the server sync result after we close.
+                        final messenger = ScaffoldMessenger.of(context);
+                        Navigator.of(context).pop();
+                        messenger.showSnackBar(
+                          const SnackBar(
+                            content: Text('Workout saved to History!'),
+                            backgroundColor: Color(0xFF1E1E1E),
+                          ),
+                        );
+
+                        // Upload in the background so the AI Coach can see
+                        // camera workouts too. The local save above already
+                        // succeeded, so a failure here only gets a notice.
+                        try {
+                          await ApiService.instance.logWorkout(
+                            exerciseName: exerciseName,
+                            totalReps: totalReps,
+                            durationSeconds: durationSeconds,
+                            caloriesBurned: caloriesBurned,
+                          );
+                        } on ApiException catch (e) {
+                          messenger.showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                'Saved on this phone only. AI Coach sync failed: ${e.message}',
+                              ),
+                              backgroundColor: const Color(0xFF1E1E1E),
                             ),
                           );
                         }

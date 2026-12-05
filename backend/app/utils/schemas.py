@@ -7,7 +7,7 @@ import re
 from datetime import date, datetime
 from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 
 class UserSignup(BaseModel):
@@ -152,6 +152,39 @@ class ScheduleExerciseItem(BaseModel):
     sets: int
     reps: int
     estimated_duration: str
+
+
+class WorkoutLogRequest(BaseModel):
+    """Request body for POST /coach/workout/log (e.g. a camera-tracked set from the app)."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    exercise_name: str = Field(..., min_length=1, max_length=255, examples=["Squat"])
+    reps: Optional[int] = Field(default=None, ge=1, le=10000, examples=[15])
+    duration_minutes: Optional[float] = Field(default=None, gt=0, le=600, examples=[0.75])
+    calories_burned: Optional[int] = Field(default=None, ge=0, le=5000, examples=[18])
+
+    @model_validator(mode="after")
+    def reps_or_duration(self) -> "WorkoutLogRequest":
+        # Mirrors the ck_workout_logs_reps_or_duration check constraint in the database.
+        if self.reps is None and self.duration_minutes is None:
+            raise ValueError("Provide reps, duration_minutes, or both.")
+        return self
+
+
+class WorkoutLogResponse(BaseModel):
+    """Response body for POST /coach/workout/log."""
+
+    id: int
+    user_id: int
+    exercise_name: str
+    reps: Optional[int]
+    duration_minutes: Optional[float]
+    calories_burned: Optional[int]
+    logged_at: datetime
+
+    class Config:
+        from_attributes = True
 
 
 class ChatRequest(BaseModel):
