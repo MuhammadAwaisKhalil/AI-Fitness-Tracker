@@ -6,10 +6,10 @@ LLM calls are delegated to `app.services.llm_service`.
 """
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from google.genai import errors as genai_errors
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -190,6 +190,58 @@ async def create_workout_schedule(
         pass
 
     return schedule
+
+
+MAX_SCHEDULE_RANGE_DAYS = 366
+
+
+@router.get(
+    "/schedules",
+    response_model=list[WorkoutScheduleResponse],
+    status_code=status.HTTP_200_OK,
+    summary="List the user's saved workout schedules",
+)
+def list_workout_schedules(
+    start: date | None = Query(
+        default=None, description="First date to include (defaults to 7 days ago, UTC)."
+    ),
+    end: date | None = Query(
+        default=None, description="Last date to include (defaults to 14 days ahead, UTC)."
+    ),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[WorkoutSchedule]:
+    """Read-only: schedules saved by /schedule/generate, oldest date first.
+
+    A date can hold several generated plans; they are ordered by id so the
+    client can treat the last one for a date as the current plan.
+    """
+    today = datetime.now(timezone.utc).date()
+    start = start or today - timedelta(days=7)
+    end = end or today + timedelta(days=14)
+    if end < start:
+        raise HTTPException(
+            status_code=422,
+            detail="'end' must be on or after 'start'.",
+        )
+    if (end - start).days > MAX_SCHEDULE_RANGE_DAYS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Date range is limited to {MAX_SCHEDULE_RANGE_DAYS} days.",
+        )
+    return list(
+        db.execute(
+            select(WorkoutSchedule)
+            .where(
+                WorkoutSchedule.user_id == current_user.id,
+                WorkoutSchedule.scheduled_date >= start,
+                WorkoutSchedule.scheduled_date <= end,
+            )
+            .order_by(WorkoutSchedule.scheduled_date, WorkoutSchedule.id)
+        )
+        .scalars()
+        .all()
+    )
 
 
 @router.post(

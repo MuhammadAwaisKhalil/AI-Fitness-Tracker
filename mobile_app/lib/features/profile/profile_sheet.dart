@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/storage/local_database.dart';
+import '../../core/storage/plan_store.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/ui_kit.dart';
 import '../../providers/chat_provider.dart';
@@ -102,6 +103,7 @@ class _ProfileSheet extends StatelessWidget {
     final navigator = Navigator.of(context, rootNavigator: true);
     await AuthService.instance.logOut();
     chat.reset();
+    PlanStore.instance.reset();
     navigator.pushNamedAndRemoveUntil('/auth', (_) => false);
   }
 

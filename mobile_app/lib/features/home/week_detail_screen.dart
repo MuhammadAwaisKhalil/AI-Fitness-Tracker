@@ -6,7 +6,7 @@ import '../../core/storage/plan_store.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/ui_kit.dart';
 import '../../ml/models/exercise_spec.dart';
-import '../workout/screens/workout_screen.dart';
+import '../workout/widgets/start_exercise_sheet.dart';
 
 const _weekdayNames = [
   'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday',
@@ -18,11 +18,6 @@ const _monthShort = [
 ];
 
 String _dayMonth(DateTime d) => '${d.day} ${_monthShort[d.month - 1]}';
-
-DateTime _mondayOf(DateTime d) {
-  final day = dateOnly(d);
-  return day.subtract(Duration(days: day.weekday - 1));
-}
 
 /// Week view behind the Home "This Week's Progress" card: pick a day to see
 /// its workout plan and how much of it was completed.
@@ -40,15 +35,15 @@ class WeekDetailScreen extends StatefulWidget {
 }
 
 class _WeekDetailScreenState extends State<WeekDetailScreen> {
-  late DateTime _weekStart = _mondayOf(widget.initialDay);
+  late DateTime _weekStart = mondayOf(widget.initialDay);
   late DateTime _selected = widget.initialDay;
   List<WorkoutSession> _sessions = const [];
 
   DateTime get _today => dateOnly(DateTime.now());
-  bool get _isCurrentWeek => _weekStart == _mondayOf(_today);
+  bool get _isCurrentWeek => _weekStart == mondayOf(_today);
 
   /// Allow peeking one week ahead, where upcoming AI plans may land.
-  bool get _canGoForward => !_weekStart.isAfter(_mondayOf(_today));
+  bool get _canGoForward => !_weekStart.isAfter(mondayOf(_today));
 
   @override
   void initState() {
@@ -56,6 +51,7 @@ class _WeekDetailScreenState extends State<WeekDetailScreen> {
     _load();
     LocalDatabase.instance.revision.addListener(_load);
     PlanStore.instance.revision.addListener(_load);
+    PlanStore.instance.ensureWeek(_weekStart);
   }
 
   @override
@@ -77,6 +73,7 @@ class _WeekDetailScreenState extends State<WeekDetailScreen> {
       // Keep the same weekday selected in the new week.
       _selected = _weekStart.add(Duration(days: _selected.weekday - 1));
     });
+    PlanStore.instance.ensureWeek(_weekStart);
   }
 
   void _selectDay(DateTime day) {
@@ -85,12 +82,8 @@ class _WeekDetailScreenState extends State<WeekDetailScreen> {
     setState(() => _selected = day);
   }
 
-  void _startExercise(String key) {
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => WorkoutScreen(initialExerciseKey: key),
-      ),
-    );
+  void _startExercise(String key, String? target) {
+    confirmAndStartExercise(context, exerciseKey: key, target: target);
   }
 
   @override
@@ -114,6 +107,14 @@ class _WeekDetailScreenState extends State<WeekDetailScreen> {
             label: '${_dayMonth(_weekStart)} - ${_dayMonth(weekEnd)}',
             onPrevious: () => _shiftWeek(-1),
             onNext: _canGoForward ? () => _shiftWeek(1) : null,
+          ),
+          ValueListenableBuilder<PlanSyncState>(
+            valueListenable: PlanStore.instance.syncState,
+            builder: (_, state, __) => _SyncStatus(
+              state: state,
+              error: PlanStore.instance.lastError,
+              onRetry: () => PlanStore.instance.refresh(),
+            ),
           ),
           const SizedBox(height: 12),
           _WeekSummary(week: week, today: _today),
@@ -430,7 +431,7 @@ class _DayChip extends StatelessWidget {
 class _DayDetail extends StatelessWidget {
   final DayProgress progress;
   final DateTime today;
-  final ValueChanged<String> onStart;
+  final void Function(String key, String? target) onStart;
   final VoidCallback? onOpenPlanTab;
 
   const _DayDetail({
@@ -515,16 +516,18 @@ class _DayDetail extends StatelessWidget {
         else ...[
           _DayCompletionBar(value: progress.completion),
           const SizedBox(height: 12),
-          ...progress.exercises.map(
-            (e) => Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: _ExerciseRow(
-                progress: e,
-                canStart: _isToday && !e.isComplete,
-                onStart: onStart,
+          for (final (i, e) in progress.exercises.indexed)
+            FadeSlideIn(
+              index: i + 1,
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: _ExerciseRow(
+                  progress: e,
+                  isToday: _isToday,
+                  onStart: onStart,
+                ),
               ),
             ),
-          ),
         ],
         if (progress.extraSessions.isNotEmpty) ...[
           const SizedBox(height: 10),
@@ -614,12 +617,12 @@ class _DayCompletionBar extends StatelessWidget {
 
 class _ExerciseRow extends StatelessWidget {
   final ExerciseProgress progress;
-  final bool canStart;
-  final ValueChanged<String> onStart;
+  final bool isToday;
+  final void Function(String key, String? target) onStart;
 
   const _ExerciseRow({
     required this.progress,
-    required this.canStart,
+    required this.isToday,
     required this.onStart,
   });
 
@@ -629,9 +632,14 @@ class _ExerciseRow extends StatelessWidget {
     final entry = p.catalogEntry;
     final unit = p.isHold ? 's' : ' reps';
     final done = progress.isComplete;
+    final canStart = isToday && !done && entry != null;
+    final goal = '${p.sets} x ${p.reps}$unit';
+    void start() => onStart(entry!.key, isToday ? goal : null);
 
     return AppCard(
       padding: const EdgeInsets.all(14),
+      // Any trackable exercise can be started (after a confirmation).
+      onTap: entry == null ? null : start,
       child: Row(
         children: [
           IconBadge(
@@ -689,10 +697,10 @@ class _ExerciseRow extends StatelessWidget {
               ],
             ),
           ),
-          if (canStart && entry != null) ...[
+          if (canStart) ...[
             const SizedBox(width: 10),
             IconButton.filled(
-              onPressed: () => onStart(entry.key),
+              onPressed: start,
               tooltip: 'Start ${p.name}',
               style: IconButton.styleFrom(
                 backgroundColor: AppColors.lime,
@@ -772,6 +780,82 @@ class _RestDayCard extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _SyncStatus extends StatelessWidget {
+  final PlanSyncState state;
+  final String? error;
+  final VoidCallback onRetry;
+
+  const _SyncStatus({
+    required this.state,
+    required this.error,
+    required this.onRetry,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    Widget child;
+    if (state == PlanSyncState.loading) {
+      child = const Padding(
+        key: ValueKey('loading'),
+        padding: EdgeInsets.only(top: 4),
+        child: ClipRRect(
+          borderRadius: BorderRadius.all(Radius.circular(2)),
+          child: LinearProgressIndicator(
+            minHeight: 2,
+            color: AppColors.lime,
+            backgroundColor: AppColors.surfaceHigh,
+          ),
+        ),
+      );
+    } else if (state == PlanSyncState.error) {
+      child = Padding(
+        key: const ValueKey('error'),
+        padding: const EdgeInsets.only(top: 4),
+        child: AppCard(
+          onTap: onRetry,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          child: Row(
+            children: [
+              const Icon(Icons.cloud_off_rounded,
+                  size: 18, color: AppColors.warning),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  "Couldn't load your saved plans. ${error ?? ''}",
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 12.5,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              const Text(
+                'Retry',
+                style: TextStyle(
+                  color: AppColors.lime,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    } else {
+      child = const SizedBox(key: ValueKey('none'), width: double.infinity);
+    }
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 200),
+      alignment: Alignment.topCenter,
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 200),
+        child: child,
       ),
     );
   }

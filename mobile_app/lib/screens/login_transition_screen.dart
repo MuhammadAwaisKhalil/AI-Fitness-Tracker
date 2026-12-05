@@ -97,7 +97,7 @@ class _LoginTransitionScreenState extends State<LoginTransitionScreen> {
                           children: [
                             const Hero(
                               tag: 'app_brand_logo',
-                              child: BrandMark(size: 88, glow: true),
+                              child: BrandMark(size: 88, glow: true, animate: true),
                             ),
                             const SizedBox(height: 12),
                             AnimatedOpacity(

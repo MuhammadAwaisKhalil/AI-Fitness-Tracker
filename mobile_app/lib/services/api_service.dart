@@ -254,16 +254,59 @@ class ApiService {
     }
   }
 
+  static String _isoDate(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-'
+      '${d.month.toString().padLeft(2, '0')}-'
+      '${d.day.toString().padLeft(2, '0')}';
+
+  /// `GET /coach/schedules` — saved plans between [start] and [end], oldest
+  /// date first (several plans for one date come in creation order).
+  Future<List<WorkoutScheduleResult>> fetchSchedules({
+    required DateTime start,
+    required DateTime end,
+  }) async {
+    try {
+      final headers = await _authHeaders();
+      final uri = Uri.parse(ApiConfig.schedulesUrl).replace(
+        queryParameters: {'start': _isoDate(start), 'end': _isoDate(end)},
+      );
+      final response =
+          await http.get(uri, headers: headers).timeout(_timeout);
+
+      if (response.statusCode == 200) {
+        final list = jsonDecode(response.body) as List<dynamic>;
+        return list
+            .map((e) =>
+                WorkoutScheduleResult.fromJson(e as Map<String, dynamic>))
+            .toList();
+      }
+      throw ApiException(
+        response.statusCode,
+        _extractErrorMessage(response, 'Could not load your workout plans.'),
+      );
+    } on ApiException {
+      rethrow;
+    } on TimeoutException {
+      throw const ApiException(408, 'Request timed out. Check your connection.');
+    } catch (e) {
+      throw ApiException(500, 'Network error: $e');
+    }
+  }
+
   /// `POST /coach/schedule/generate`
   Future<WorkoutScheduleResult> generateSchedule({
     required String timeSlot,
     required String intensityLevel,
     required bool equipment,
     String? medicalDisability,
+    DateTime? scheduledDate,
   }) async {
     try {
       final headers = await _authHeaders();
       final payload = <String, dynamic>{
+        // The server defaults to its UTC date; send the phone's own day so a
+        // plan made after local midnight lands on the right day.
+        'scheduled_date': _isoDate(scheduledDate ?? DateTime.now()),
         'time_slot': timeSlot,
         'intensity_level': intensityLevel,
         'equipment': equipment,

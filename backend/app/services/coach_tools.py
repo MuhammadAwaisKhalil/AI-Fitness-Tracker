@@ -14,7 +14,7 @@ model can correct itself or ask the user for the missing details.
 
 import logging
 from collections import Counter
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from google.genai import types
@@ -22,11 +22,12 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.db.models import NutritionLog, UserProfile, WorkoutLog
+from app.db.models import NutritionLog, UserProfile, WorkoutLog, WorkoutSchedule
 
 logger = logging.getLogger(__name__)
 
 MAX_DAYS_BACK = 365
+MAX_DAYS_AHEAD = 60
 MAX_LISTED_ROWS = 25  # keeps tool results small enough for the model's context
 _CLEAR_WORDS = {"none", "no", "n/a", "na", "nothing", "clear"}
 
@@ -74,6 +75,28 @@ COACH_TOOL_DECLARATIONS = [
                 ),
             },
             required=["days_back"],
+        ),
+    ),
+    types.FunctionDeclaration(
+        name="get_workout_schedule",
+        description=(
+            "Look up the user's saved workout schedules (plans generated in the app's "
+            "Plan tab) from days_back days ago to days_ahead days ahead, including "
+            "today. Returns one plan per date with its exercises, sets and reps. Use "
+            "it when the user asks what to train today, this week, or about their plan."
+        ),
+        parameters=_S(
+            type=_T.OBJECT,
+            properties={
+                "days_back": _S(
+                    type=_T.INTEGER,
+                    description=f"Past days to include (0-{MAX_DAYS_BACK}). Default 0.",
+                ),
+                "days_ahead": _S(
+                    type=_T.INTEGER,
+                    description=f"Future days to include (0-{MAX_DAYS_AHEAD}). Default 7.",
+                ),
+            },
         ),
     ),
     types.FunctionDeclaration(
@@ -185,6 +208,7 @@ class CoachToolExecutor:
         self._handlers = {
             "get_workout_history": self.get_workout_history,
             "get_nutrition_history": self.get_nutrition_history,
+            "get_workout_schedule": self.get_workout_schedule,
             "update_user_profile": self.update_user_profile,
             "log_manual_workout": self.log_manual_workout,
         }
@@ -281,6 +305,43 @@ class CoachToolExecutor:
                 for r in rows[:MAX_LISTED_ROWS]
             ],
             "more_entries_not_listed": max(0, len(rows) - MAX_LISTED_ROWS),
+        }
+
+    def get_workout_schedule(self, days_back: Any = 0, days_ahead: Any = 7) -> dict[str, Any]:
+        back = _number(0 if days_back is None else days_back, "days_back", 0, MAX_DAYS_BACK, integer=True)
+        ahead = _number(7 if days_ahead is None else days_ahead, "days_ahead", 0, MAX_DAYS_AHEAD, integer=True)
+        today = datetime.now(timezone.utc).date()
+        start, end = today - timedelta(days=back), today + timedelta(days=ahead)
+
+        rows = self._db.execute(
+            select(WorkoutSchedule)
+            .where(
+                WorkoutSchedule.user_id == self._user_id,
+                WorkoutSchedule.scheduled_date >= start,
+                WorkoutSchedule.scheduled_date <= end,
+            )
+            .order_by(WorkoutSchedule.scheduled_date, WorkoutSchedule.id)
+        ).scalars().all()
+
+        latest: dict[date, WorkoutSchedule] = {}
+        for row in rows:  # later ids win, matching what the app shows
+            latest[row.scheduled_date] = row
+
+        return {
+            "today": today.isoformat(),
+            "from_date": start.isoformat(),
+            "to_date": end.isoformat(),
+            "scheduled_day_count": len(latest),
+            "schedules": [
+                {
+                    "date": d.isoformat(),
+                    "time_slot": s.time_slot,
+                    "intensity_level": s.intensity_level,
+                    "equipment_available": s.equipment_available,
+                    "exercises": s.exercises,
+                }
+                for d, s in sorted(latest.items())
+            ][:MAX_LISTED_ROWS],
         }
 
     # -- writes --------------------------------------------------------------

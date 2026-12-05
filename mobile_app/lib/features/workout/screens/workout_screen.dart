@@ -81,8 +81,29 @@ class _WorkoutScreenState extends State<WorkoutScreen>
     _selectedExerciseKey = widget.initialExerciseKey;
     _poseService = PoseService();
     _repCounter = RepCounter(exercises[_selectedExerciseKey] ?? exercises['1']!);
-    _startPreWorkoutCountdown();
-    _initCamera();
+    // Opening the camera blocks the platform thread for a moment; doing it
+    // while the page slides in made the transition freeze. Wait for it.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _initAfterTransition());
+  }
+
+  bool _countdownStarted = false;
+
+  void _initAfterTransition() {
+    if (!mounted) return;
+    final anim = ModalRoute.of(context)?.animation;
+    if (anim == null || anim.isCompleted) {
+      _initCamera();
+      return;
+    }
+    void listener(AnimationStatus status) {
+      if (status == AnimationStatus.completed ||
+          status == AnimationStatus.dismissed) {
+        anim.removeStatusListener(listener);
+        if (mounted && status == AnimationStatus.completed) _initCamera();
+      }
+    }
+
+    anim.addStatusListener(listener);
   }
 
   void _startPreWorkoutCountdown() {
@@ -239,6 +260,11 @@ class _WorkoutScreenState extends State<WorkoutScreen>
       _isMirrored =
           cameraDescription.lensDirection == CameraLensDirection.front;
     });
+    // Count down only once the user can see themselves (not on camera switch).
+    if (!_countdownStarted) {
+      _countdownStarted = true;
+      _startPreWorkoutCountdown();
+    }
 
     _startCameraStream();
   }
@@ -468,7 +494,7 @@ class _WorkoutScreenState extends State<WorkoutScreen>
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const BrandMark(size: 64, glow: true),
+              const BrandMark(size: 64, glow: true, animate: true),
               const SizedBox(height: 28),
               const SizedBox(
                 width: 140,

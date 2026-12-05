@@ -8,7 +8,9 @@ import '../../ml/models/exercise_spec.dart';
 import '../auth/services/auth_service.dart';
 import '../profile/profile_sheet.dart';
 import 'week_detail_screen.dart';
-import '../workout/screens/workout_screen.dart';
+import '../../core/storage/plan_store.dart';
+import '../workout/widgets/start_exercise_sheet.dart';
+import 'today_schedule_card.dart';
 
 /// Home dashboard and workout hub.
 ///
@@ -40,6 +42,13 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     _loadStats();
     LocalDatabase.instance.revision.addListener(_loadStats);
+    // Home is rebuilt after every sign-in, so this loads the signed-in
+    // user's saved plans from the server.
+    if (AuthService.instance.isLoggedIn) PlanStore.instance.refresh();
+  }
+
+  Future<void> _refreshAll() async {
+    await Future.wait([_loadStats(), PlanStore.instance.refresh()]);
   }
 
   @override
@@ -64,14 +73,14 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  void _startWorkout({String exerciseKey = '1'}) {
-    Navigator.of(context)
-        .push(
-          MaterialPageRoute(
-            builder: (ctx) => WorkoutScreen(initialExerciseKey: exerciseKey),
-          ),
-        )
-        .then((_) => _loadStats()); // Refresh after the camera screen closes
+  /// Every way into the camera asks first (with setup tips), then starts.
+  Future<void> _startWorkout({String exerciseKey = '1', String? target}) async {
+    final started = await confirmAndStartExercise(
+      context,
+      exerciseKey: exerciseKey,
+      target: target,
+    );
+    if (started) _loadStats(); // Refresh after the camera screen closes
   }
 
   void _openWeek([DateTime? day]) {
@@ -151,23 +160,50 @@ class _HomeScreenState extends State<HomeScreen> {
       backgroundColor: AppColors.background,
       body: SafeArea(
         child: RefreshIndicator(
-          onRefresh: _loadStats,
+          onRefresh: _refreshAll,
           color: AppColors.onLime,
           backgroundColor: AppColors.lime,
           child: ListView(
             padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
             children: [
-              _buildHeader(),
+              FadeSlideIn(child: _buildHeader()),
               const SizedBox(height: 22),
-              _buildWeeklyProgress(),
+              FadeSlideIn(
+                index: 1,
+                child: SectionHeader(
+                  title: "Today's Schedule",
+                  actionLabel: 'Week view',
+                  onAction: () => _openWeek(),
+                ),
+              ),
+              FadeSlideIn(
+                index: 2,
+                child: TodayScheduleCard(
+                  sessions: _sessions,
+                  onOpen: () => _openWeek(),
+                  onStartExercise: (key, target) =>
+                      _startWorkout(exerciseKey: key, target: target),
+                  onCreatePlan: widget.onNavigate == null
+                      ? null
+                      : () => widget.onNavigate!(3),
+                ),
+              ),
+              const SizedBox(height: 18),
+              FadeSlideIn(index: 3, child: _buildWeeklyProgress()),
               const SizedBox(height: 26),
-              const SectionHeader(title: 'Quick Actions'),
-              _buildQuickActions(),
+              FadeSlideIn(
+                index: 4,
+                child: const SectionHeader(title: 'Quick Actions'),
+              ),
+              FadeSlideIn(index: 5, child: _buildQuickActions()),
               const SizedBox(height: 26),
-              const SectionHeader(title: 'Activity Summary'),
-              _buildStats(),
+              FadeSlideIn(
+                index: 6,
+                child: const SectionHeader(title: 'Activity Summary'),
+              ),
+              FadeSlideIn(index: 7, child: _buildStats()),
               const SizedBox(height: 26),
-              _buildTrackerHero(),
+              FadeSlideIn(index: 8, child: _buildTrackerHero()),
               const SizedBox(height: 28),
               SectionHeader(
                 title: 'Exercise Library',

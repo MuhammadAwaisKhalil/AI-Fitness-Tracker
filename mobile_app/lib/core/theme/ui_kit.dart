@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -8,34 +9,156 @@ import 'app_theme.dart';
 
 // ── Brand ────────────────────────────────────────────────────────────────────
 
-/// The app's logo mark: a lime rounded square with a bolt.
+/// The app's logo: a lime tile holding a check-mark "form line" whose ends
+/// and corner are tracked joints, with an AI spark. Pure vector, no people.
+///
+/// With [animate] the line draws itself in, the joints pop and the spark
+/// appears, for splash and loading moments.
 class BrandMark extends StatelessWidget {
   final double size;
   final bool glow;
+  final bool animate;
 
-  const BrandMark({super.key, this.size = 44, this.glow = false});
+  const BrandMark({
+    super.key,
+    this.size = 44,
+    this.glow = false,
+    this.animate = false,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        color: AppColors.lime,
-        borderRadius: BorderRadius.circular(size * 0.3),
-        boxShadow: glow
-            ? [
-                BoxShadow(
-                  color: AppColors.limeTint(0.45),
-                  blurRadius: size * 0.6,
-                  spreadRadius: size * 0.04,
-                ),
-              ]
-            : null,
-      ),
-      child: Icon(Icons.bolt_rounded, color: AppColors.onLime, size: size * 0.62),
-    );
+    Widget tile(double t) => Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFFD7FF52), AppColors.lime, AppColors.limeDeep],
+              stops: [0, 0.55, 1],
+            ),
+            borderRadius: BorderRadius.circular(size * 0.3),
+            boxShadow: glow
+                ? [
+                    BoxShadow(
+                      color: AppColors.limeTint(0.45),
+                      blurRadius: size * 0.6,
+                      spreadRadius: size * 0.04,
+                    ),
+                  ]
+                : null,
+          ),
+          child: CustomPaint(painter: BrandMarkPainter(progress: t)),
+        );
+
+    final mark = animate
+        ? TweenAnimationBuilder<double>(
+            tween: Tween(begin: 0, end: 1),
+            duration: const Duration(milliseconds: 1100),
+            curve: Curves.easeInOutCubic,
+            builder: (_, t, __) => tile(t),
+          )
+        : tile(1);
+    return Semantics(label: 'AI Fitness Coach logo', image: true, child: mark);
   }
+}
+
+/// Paints the logo glyph (without the tile) into any square. [progress]
+/// 0..1 animates the drawing; 1 is the finished mark.
+class BrandMarkPainter extends CustomPainter {
+  final double progress;
+  final Color color;
+
+  const BrandMarkPainter({this.progress = 1, this.color = AppColors.onLime});
+
+  static const _a = Offset(0.25, 0.50);
+  static const _v = Offset(0.44, 0.69);
+  static const _b = Offset(0.77, 0.33);
+  static const _spark = Offset(0.30, 0.27);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.shortestSide;
+    Offset at(Offset p) => Offset(p.dx * s, p.dy * s);
+    double seg(double from, double to) =>
+        ((progress - from) / (to - from)).clamp(0.0, 1.0);
+
+    final line = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = s * 0.105
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    // Form line: a -> v, then v -> b.
+    final t1 = Curves.easeOut.transform(seg(0.0, 0.35));
+    final t2 = Curves.easeOut.transform(seg(0.3, 0.75));
+    if (t1 > 0) {
+      canvas.drawLine(at(_a), Offset.lerp(at(_a), at(_v), t1)!, line);
+    }
+    if (t2 > 0) {
+      canvas.drawLine(at(_v), Offset.lerp(at(_v), at(_b), t2)!, line);
+    }
+
+    // Angle arc at the vertex (only where it stays legible).
+    if (s >= 40 && t2 > 0) {
+      final arc = Paint()
+        ..color = color.withValues(alpha: 0.55)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = s * 0.03
+        ..strokeCap = StrokeCap.round;
+      final dirA = math.atan2(_a.dy - _v.dy, _a.dx - _v.dx);
+      final dirB = math.atan2(_b.dy - _v.dy, _b.dx - _v.dx);
+      // Inner angle between the two arms, whichever way round it runs.
+      var sweep = dirA - dirB;
+      if (sweep > math.pi) sweep -= math.pi * 2;
+      if (sweep < -math.pi) sweep += math.pi * 2;
+      canvas.drawArc(
+        Rect.fromCircle(center: at(_v), radius: s * 0.2),
+        dirB,
+        sweep * t2,
+        false,
+        arc,
+      );
+    }
+
+    // Joints: dark dot with a lime core, popping in as the line reaches them.
+    void joint(Offset p, double t) {
+      if (t <= 0) return;
+      final k = Curves.easeOutBack.transform(t);
+      canvas.drawCircle(at(p), s * 0.085 * k, Paint()..color = color);
+      canvas.drawCircle(
+        at(p),
+        s * 0.034 * k,
+        Paint()..color = const Color(0xFFD7FF52),
+      );
+    }
+
+    joint(_a, seg(0.0, 0.2));
+    joint(_v, seg(0.3, 0.5));
+    joint(_b, seg(0.7, 0.9));
+
+    // AI spark: four-point star.
+    final ts = Curves.easeOutBack.transform(seg(0.75, 1.0));
+    if (ts > 0) {
+      final c = at(_spark);
+      final r = s * 0.11 * ts;
+      final w = r * 0.32;
+      final star = Path()
+        ..moveTo(c.dx, c.dy - r)
+        ..quadraticBezierTo(c.dx + w * 0.35, c.dy - w * 0.35, c.dx + r, c.dy)
+        ..quadraticBezierTo(c.dx + w * 0.35, c.dy + w * 0.35, c.dx, c.dy + r)
+        ..quadraticBezierTo(c.dx - w * 0.35, c.dy + w * 0.35, c.dx - r, c.dy)
+        ..quadraticBezierTo(c.dx - w * 0.35, c.dy - w * 0.35, c.dx, c.dy - r)
+        ..close();
+      canvas.drawPath(star, Paint()..color = color);
+    }
+  }
+
+  @override
+  bool shouldRepaint(BrandMarkPainter old) =>
+      old.progress != progress || old.color != color;
 }
 
 /// Logo mark plus the two-line "AI FITNESS / COACH" word mark.
@@ -115,7 +238,7 @@ class AppCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final borderRadius = BorderRadius.circular(radius);
-    return DecoratedBox(
+    final card = DecoratedBox(
       decoration: BoxDecoration(
         color: highlight ? null : (color ?? AppColors.surface),
         gradient: highlight
@@ -144,6 +267,112 @@ class AppCard extends StatelessWidget {
           highlightColor: AppColors.limeTint(0.04),
           child: Padding(padding: padding, child: child),
         ),
+      ),
+    );
+    return onTap == null ? card : PressScale(child: card);
+  }
+}
+
+/// Shrinks its child slightly while a pointer is down, for tactile taps.
+/// Listens to raw pointers, so it never steals the gesture from the child.
+class PressScale extends StatefulWidget {
+  final Widget child;
+  final double scale;
+
+  const PressScale({super.key, required this.child, this.scale = 0.97});
+
+  @override
+  State<PressScale> createState() => _PressScaleState();
+}
+
+class _PressScaleState extends State<PressScale> {
+  bool _down = false;
+
+  void _set(bool v) {
+    if (_down != v) setState(() => _down = v);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Listener(
+      onPointerDown: (_) => _set(true),
+      onPointerUp: (_) => _set(false),
+      onPointerCancel: (_) => _set(false),
+      child: AnimatedScale(
+        scale: _down ? widget.scale : 1,
+        duration: const Duration(milliseconds: 120),
+        curve: Curves.easeOut,
+        child: widget.child,
+      ),
+    );
+  }
+}
+
+/// Fades and slides its child up into place once, after [delay]. Use an
+/// increasing [index] on list items for a staggered entrance.
+class FadeSlideIn extends StatefulWidget {
+  final Widget child;
+  final int index;
+  final Duration step;
+  final Duration duration;
+  final double offset;
+
+  const FadeSlideIn({
+    super.key,
+    required this.child,
+    this.index = 0,
+    this.step = const Duration(milliseconds: 60),
+    this.duration = const Duration(milliseconds: 420),
+    this.offset = 18,
+  });
+
+  @override
+  State<FadeSlideIn> createState() => _FadeSlideInState();
+}
+
+class _FadeSlideInState extends State<FadeSlideIn>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c =
+      AnimationController(vsync: this, duration: widget.duration);
+  late final Animation<double> _t =
+      CurvedAnimation(parent: _c, curve: Curves.easeOutCubic);
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    final delay = widget.step * widget.index.clamp(0, 12);
+    if (delay == Duration.zero) {
+      _c.forward();
+    } else {
+      _timer = Timer(delay, () {
+        if (mounted) _c.forward();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // Respect the system "remove animations" setting.
+    if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) {
+      return widget.child;
+    }
+    return FadeTransition(
+      opacity: _t,
+      child: AnimatedBuilder(
+        animation: _t,
+        builder: (_, child) => Transform.translate(
+          offset: Offset(0, widget.offset * (1 - _t.value)),
+          child: child,
+        ),
+        child: widget.child,
       ),
     );
   }
