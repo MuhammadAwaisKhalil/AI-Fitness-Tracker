@@ -261,11 +261,15 @@ async def _generate_with_tools(
         contents.append(
             types.Content(
                 role="user",
+                # Built directly rather than with Part.from_function_response,
+                # whose `id` argument only exists in newer google-genai releases.
                 parts=[
-                    types.Part.from_function_response(
-                        id=call.id,
-                        name=call.name,
-                        response=tools.run(call.name, call.args),
+                    types.Part(
+                        function_response=types.FunctionResponse(
+                            id=call.id,
+                            name=call.name,
+                            response=tools.run(call.name, call.args),
+                        )
                     )
                     for call in function_calls
                 ],
