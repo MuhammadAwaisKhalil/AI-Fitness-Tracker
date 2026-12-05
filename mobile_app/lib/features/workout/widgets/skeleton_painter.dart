@@ -1,113 +1,171 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+
 import '../../../core/theme/app_theme.dart';
+import '../pose_view.dart';
 
-/// CustomPainter to render the detected pose skeleton on top of the live camera view.
-/// Replicates `draw_landmarks` from MediaPipe / OpenCV in Flutter.
+/// Draws the detected skeleton over the live camera image.
+///
+/// The painter must be laid out over exactly the same box as the camera
+/// preview (the workout screen stacks both inside one sized box), so a
+/// normalised joint maps straight onto the image. [mirror] must match how
+/// the preview is shown: true when the user sees a mirror-like view.
 class SkeletonPainter extends CustomPainter {
-  /// Joint dictionary formatted as:
-  /// `{"left_shoulder": {"x": 100, "y": 200, "visibility": 0.95}, ...}`
-  final Map<String, dynamic> joints;
+  final PoseView pose;
+  final bool mirror;
 
-  /// Native resolution of the camera frame processed by ML Kit.
-  final Size imageSize;
+  /// Start, vertex and end joint of the measured angle, highlighted in lime.
+  final List<String>? chain;
+  final double? angle;
 
-  /// Whether the view is horizontally mirrored like an actual mirror reflection.
-  final bool isMirrored;
+  /// Region of the canvas actually on screen (the preview is cover-cropped);
+  /// the angle label is kept inside it. Defaults to the whole canvas.
+  final Rect? visible;
 
   SkeletonPainter({
-    required this.joints,
-    required this.imageSize,
-    this.isMirrored = true,
+    required this.pose,
+    required this.mirror,
+    this.chain,
+    this.angle,
+    this.visible,
   });
 
-  /// Pairwise joint connections (bones) to render.
-  static const List<List<String>> _connections = [
-    // Torso & Chest
-    ['left_shoulder', 'right_shoulder'],
-    ['left_shoulder', 'left_hip'],
-    ['right_shoulder', 'right_hip'],
-    ['left_hip', 'right_hip'],
-    ['chest', 'left_shoulder'],
-    ['chest', 'right_shoulder'],
+  Offset _map(Offset p, Size size) =>
+      Offset((mirror ? 1 - p.dx : p.dx) * size.width, p.dy * size.height);
 
-    // Arms
-    ['left_shoulder', 'left_elbow'],
-    ['left_elbow', 'left_wrist'],
-    ['right_shoulder', 'right_elbow'],
-    ['right_elbow', 'right_wrist'],
-
-    // Legs
-    ['left_hip', 'left_knee'],
-    ['left_knee', 'left_ankle'],
-    ['right_hip', 'right_knee'],
-    ['right_knee', 'right_ankle'],
-  ];
+  Size _size = Size.zero;
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (joints.isEmpty || imageSize.width == 0 || imageSize.height == 0) return;
+    _size = size;
+    if (pose.isEmpty) return;
+    final pts = <String, Offset>{
+      for (final e in pose.points.entries) e.key: _map(e.value, size),
+    };
+    final scale = size.shortestSide / 360;
+    final chainSet = chain?.toSet() ?? const <String>{};
 
-    // Scale factors to map frame coordinates to widget canvas coordinates
-    final double scaleX = size.width / imageSize.width;
-    final double scaleY = size.height / imageSize.height;
+    bool inChain(String a, String b) =>
+        chainSet.contains(a) && chainSet.contains(b);
 
-    // Paint for skeletal bones
-    final Paint linePaint = Paint()
-      ..color = AppColors.lime.withValues(alpha: 0.85)
-      ..strokeWidth = 3.5
+    final shadow = Paint()
+      ..color = Colors.black.withValues(alpha: 0.35)
       ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round;
-
-    // Paint for joint markers
-    final Paint jointPaint = Paint()
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = 7 * scale;
+    final bone = Paint()
+      ..color = Colors.white.withValues(alpha: 0.85)
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = 3.5 * scale;
+    final active = Paint()
       ..color = AppColors.lime
-      ..style = PaintingStyle.fill;
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = 6 * scale;
 
-    final Paint jointBorderPaint = Paint()
-      ..color = Colors.white
-      ..strokeWidth = 2.0
-      ..style = PaintingStyle.stroke;
-
-    Offset? getJointOffset(String name) {
-      if (!joints.containsKey(name)) return null;
-      final joint = joints[name] as Map<String, dynamic>;
-      final double vis = (joint['visibility'] as num).toDouble();
-      if (vis < 0.5) return null; // Ignore low confidence points
-
-      final double rawX = (joint['x'] as num).toDouble();
-      final double rawY = (joint['y'] as num).toDouble();
-
-      final double canvasX =
-          isMirrored ? (size.width - (rawX * scaleX)) : (rawX * scaleX);
-      final double canvasY = rawY * scaleY;
-
-      return Offset(canvasX, canvasY);
+    // Bones: dark halo first so they read on any background.
+    for (final (a, b) in kPoseBones) {
+      final p1 = pts[a], p2 = pts[b];
+      if (p1 == null || p2 == null) continue;
+      canvas.drawLine(p1, p2, shadow);
+    }
+    for (final (a, b) in kPoseBones) {
+      final p1 = pts[a], p2 = pts[b];
+      if (p1 == null || p2 == null) continue;
+      canvas.drawLine(p1, p2, inChain(a, b) ? active : bone);
     }
 
-    // 1. Draw bones (connections)
-    for (final connection in _connections) {
-      final p1 = getJointOffset(connection[0]);
-      final p2 = getJointOffset(connection[1]);
+    // Head ring sized from the shoulders.
+    final nose = pts['nose'];
+    final ls = pts['left_shoulder'], rs = pts['right_shoulder'];
+    if (nose != null && ls != null && rs != null) {
+      final r = math.max(10 * scale, (ls - rs).distance * 0.32);
+      canvas.drawCircle(nose, r, shadow..strokeWidth = 6 * scale);
+      canvas.drawCircle(nose, r, bone..strokeWidth = 3 * scale);
+    }
 
-      if (p1 != null && p2 != null) {
-        canvas.drawLine(p1, p2, linePaint);
+    // Joints.
+    final dotFill = Paint()..color = Colors.white;
+    final dotRing = Paint()
+      ..color = Colors.black.withValues(alpha: 0.45)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2 * scale;
+    for (final name in _jointNames) {
+      final p = pts[name];
+      if (p == null || chainSet.contains(name)) continue;
+      canvas.drawCircle(p, 4 * scale, dotFill);
+      canvas.drawCircle(p, 4 * scale, dotRing);
+    }
+
+    // Measured joint chain: lime joints, angle arc and readout.
+    final c = chain;
+    if (c != null && c.length == 3) {
+      final a = pts[c[0]], v = pts[c[1]], e = pts[c[2]];
+      for (final p in [a, e]) {
+        if (p != null) canvas.drawCircle(p, 6 * scale, Paint()..color = AppColors.lime);
       }
-    }
-
-    // 2. Draw joint dots
-    for (final entry in joints.entries) {
-      final offset = getJointOffset(entry.key);
-      if (offset != null) {
-        canvas.drawCircle(offset, 5.0, jointPaint);
-        canvas.drawCircle(offset, 5.0, jointBorderPaint);
+      if (a != null && v != null && e != null) {
+        _drawAngle(canvas, a, v, e, scale);
       }
     }
   }
+
+  void _drawAngle(Canvas canvas, Offset a, Offset v, Offset e, double scale) {
+    final arc = arcBetween(a, v, e);
+    final r = 30 * scale;
+    if (arc != null) {
+      final (start, sweep) = arc;
+      final rect = Rect.fromCircle(center: v, radius: r);
+      canvas.drawArc(
+        rect,
+        start,
+        sweep,
+        true,
+        Paint()..color = AppColors.lime.withValues(alpha: 0.22),
+      );
+      canvas.drawArc(
+        rect,
+        start,
+        sweep,
+        false,
+        Paint()
+          ..color = AppColors.lime
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.5 * scale,
+      );
+    }
+    canvas.drawCircle(v, 9 * scale, Paint()..color = AppColors.lime);
+    canvas.drawCircle(v, 4 * scale, Paint()..color = AppColors.onLime);
+
+    final deg = angle;
+    if (deg == null) return;
+    paintAngleLabel(
+      canvas,
+      a: a,
+      v: v,
+      e: e,
+      degrees: deg,
+      bounds: visible ?? Offset.zero & _size,
+      gap: r + 6 * scale,
+      fontSize: 14 * scale,
+      fill: AppColors.lime,
+      textColor: AppColors.onLime,
+    );
+  }
+
+  static const _jointNames = [
+    'left_shoulder', 'right_shoulder', 'left_elbow', 'right_elbow',
+    'left_wrist', 'right_wrist', 'left_hip', 'right_hip', 'left_knee',
+    'right_knee', 'left_ankle', 'right_ankle',
+  ];
 
   @override
-  bool shouldRepaint(covariant SkeletonPainter oldDelegate) {
-    return oldDelegate.joints != joints ||
-        oldDelegate.imageSize != imageSize ||
-        oldDelegate.isMirrored != isMirrored;
-  }
+  bool shouldRepaint(covariant SkeletonPainter old) =>
+      !identical(old.pose, pose) ||
+      old.mirror != mirror ||
+      old.angle != angle ||
+      old.visible != visible ||
+      old.chain?.join() != chain?.join();
 }

@@ -25,6 +25,15 @@ class RepCounter {
 
   String stage = 'waiting';
   double? angle;
+
+  /// Body side ('left' / 'right') measured on the last frame, or null when
+  /// the tracked joints were not visible.
+  String? side;
+
+  /// The three joints (start, vertex, end) being measured, e.g.
+  /// left_shoulder / left_elbow / left_wrist, or null when not visible.
+  List<String>? get trackedChain =>
+      side == null ? null : spec.joints.map((j) => '${side}_$j').toList();
   String feedback = 'Get into starting position';
   double _minAngle = 180.0;
   double _maxAngle = 0.0;
@@ -51,6 +60,7 @@ class RepCounter {
     formScore = 100.0;
     stage = 'waiting';
     angle = null;
+    side = null;
     feedback = 'Get into starting position';
     _minAngle = 180.0;
     _maxAngle = 0.0;
@@ -122,6 +132,7 @@ class RepCounter {
 
   RepCounter update(Map<String, dynamic> joints) {
     final side = pickSide(joints);
+    this.side = side;
     if (side == null) {
       feedback = 'Step back so your body is fully in view';
       VoiceCoach.instance.onNotInView();
