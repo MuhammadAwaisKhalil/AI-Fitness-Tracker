@@ -148,6 +148,106 @@ class WorkoutScheduleResult {
   }
 }
 
+/// One suggested meal inside `GET` and `POST /coach/nutrition/plan`.
+class NutritionMealItem {
+  final String mealName;
+  final String description;
+  final int calories;
+  final int proteinG;
+  final int carbsG;
+  final int fatG;
+
+  const NutritionMealItem({
+    required this.mealName,
+    required this.description,
+    required this.calories,
+    required this.proteinG,
+    required this.carbsG,
+    required this.fatG,
+  });
+
+  factory NutritionMealItem.fromJson(Map<String, dynamic> json) {
+    return NutritionMealItem(
+      mealName: (json['meal_name'] ?? 'Meal') as String,
+      description: (json['description'] ?? '') as String,
+      calories: (json['calories'] as num?)?.toInt() ?? 0,
+      proteinG: (json['protein_g'] as num?)?.toInt() ?? 0,
+      carbsG: (json['carbs_g'] as num?)?.toInt() ?? 0,
+      fatG: (json['fat_g'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+/// Response model for `GET` and `POST /coach/nutrition/plan`.
+class NutritionPlanResult {
+  final int id;
+  final int userId;
+  final String goal;
+  final String activityLevel;
+  final String? dietPreference;
+  final int age;
+  final String sex;
+  final double weightKg;
+  final double heightCm;
+  final int bmr;
+  final int tdee;
+  final int calorieTarget;
+  final int proteinG;
+  final int carbsG;
+  final int fatG;
+  final List<NutritionMealItem> meals;
+  final DateTime createdAt;
+  final String disclaimer;
+
+  const NutritionPlanResult({
+    required this.id,
+    required this.userId,
+    required this.goal,
+    required this.activityLevel,
+    required this.dietPreference,
+    required this.age,
+    required this.sex,
+    required this.weightKg,
+    required this.heightCm,
+    required this.bmr,
+    required this.tdee,
+    required this.calorieTarget,
+    required this.proteinG,
+    required this.carbsG,
+    required this.fatG,
+    required this.meals,
+    required this.createdAt,
+    required this.disclaimer,
+  });
+
+  factory NutritionPlanResult.fromJson(Map<String, dynamic> json) {
+    final rawMeals = (json['meals'] as List<dynamic>? ?? []);
+    return NutritionPlanResult(
+      id: (json['id'] as num).toInt(),
+      userId: (json['user_id'] as num).toInt(),
+      goal: json['goal'] as String,
+      activityLevel: json['activity_level'] as String,
+      dietPreference: json['diet_preference'] as String?,
+      age: (json['age'] as num).toInt(),
+      sex: json['sex'] as String,
+      weightKg: (json['weight_kg'] as num).toDouble(),
+      heightCm: (json['height_cm'] as num).toDouble(),
+      bmr: (json['bmr'] as num).toInt(),
+      tdee: (json['tdee'] as num).toInt(),
+      calorieTarget: (json['calorie_target'] as num).toInt(),
+      proteinG: (json['protein_g'] as num).toInt(),
+      carbsG: (json['carbs_g'] as num).toInt(),
+      fatG: (json['fat_g'] as num).toInt(),
+      meals: rawMeals
+          .map((e) => NutritionMealItem.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      createdAt: WorkoutLogResult._parseServerTime(json['created_at'] as String),
+      disclaimer: (json['disclaimer'] as String?) ??
+          'General guidance, not medical advice; talk to a doctor or registered dietitian.',
+    );
+  }
+}
+
 /// Central HTTP service communicating with the FastAPI AI Coach backend.
 ///
 /// Automatically attaches the authenticated user's JWT from [AuthService]
@@ -231,6 +331,86 @@ class ApiService {
       throw ApiException(
         response.statusCode,
         _extractErrorMessage(response, 'Failed to log nutrition item.'),
+      );
+    } on ApiException {
+      rethrow;
+    } on TimeoutException {
+      throw const ApiException(408, 'Request timed out. Check your connection.');
+    } catch (e) {
+      throw ApiException(500, 'Network error: $e');
+    }
+  }
+
+  /// `GET /coach/nutrition/plan` — returns `null` when no plan exists yet (404).
+  Future<NutritionPlanResult?> fetchNutritionPlan() async {
+    try {
+      final headers = await _authHeaders();
+      final response = await http
+          .get(Uri.parse(ApiConfig.nutritionPlanUrl), headers: headers)
+          .timeout(_timeout);
+
+      if (response.statusCode == 200) {
+        return NutritionPlanResult.fromJson(
+          jsonDecode(response.body) as Map<String, dynamic>,
+        );
+      }
+      if (response.statusCode == 404) {
+        return null;
+      }
+
+      throw ApiException(
+        response.statusCode,
+        _extractErrorMessage(response, 'Could not load your nutrition plan.'),
+      );
+    } on ApiException {
+      rethrow;
+    } on TimeoutException {
+      throw const ApiException(408, 'Request timed out. Check your connection.');
+    } catch (e) {
+      throw ApiException(500, 'Network error: $e');
+    }
+  }
+
+  /// `POST /coach/nutrition/plan`
+  Future<NutritionPlanResult> generateNutritionPlan({
+    int? age,
+    String? sex,
+    double? weightKg,
+    double? heightCm,
+    String? activityLevel,
+    String goal = 'maintain',
+    String? dietPreference,
+  }) async {
+    try {
+      final headers = await _authHeaders();
+      final payload = <String, dynamic>{
+        if (age != null) 'age': age,
+        if (sex != null) 'sex': sex,
+        if (weightKg != null) 'weight_kg': weightKg,
+        if (heightCm != null) 'height_cm': heightCm,
+        if (activityLevel != null) 'activity_level': activityLevel,
+        'goal': goal,
+        if (dietPreference != null && dietPreference.trim().isNotEmpty)
+          'diet_preference': dietPreference.trim(),
+      };
+
+      final response = await http
+          .post(
+            Uri.parse(ApiConfig.nutritionPlanUrl),
+            headers: headers,
+            body: jsonEncode(payload),
+          )
+          .timeout(_aiTimeout);
+
+      if (response.statusCode == 201 || response.statusCode == 200) {
+        return NutritionPlanResult.fromJson(
+          jsonDecode(response.body) as Map<String, dynamic>,
+        );
+      }
+
+      throw ApiException(
+        response.statusCode,
+        _extractErrorMessage(response, 'Failed to generate nutrition plan.'),
       );
     } on ApiException {
       rethrow;

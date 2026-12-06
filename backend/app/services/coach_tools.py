@@ -22,7 +22,13 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.db.models import NutritionLog, UserProfile, WorkoutLog, WorkoutSchedule
+from app.db.models import (
+    NutritionLog,
+    NutritionPlan,
+    UserProfile,
+    WorkoutLog,
+    WorkoutSchedule,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -143,6 +149,13 @@ COACH_TOOL_DECLARATIONS = [
             required=["exercise_name"],
         ),
     ),
+    types.FunctionDeclaration(
+        name="get_nutrition_plan",
+        description=(
+            "Fetch the user's latest saved daily nutrition plan, including their "
+            "fixed calorie and macro targets and planned meals."
+        ),
+    ),
 ]
 
 
@@ -191,8 +204,11 @@ def _iso(value: datetime | None) -> str | None:
 
 def _profile_dict(profile: UserProfile) -> dict[str, Any]:
     return {
+        "age": profile.age,
+        "sex": profile.sex,
         "weight_kg": profile.weight_kg,
         "height_cm": profile.height_cm,
+        "activity_level": profile.activity_level,
         "fitness_goal": profile.fitness_goal,
         "medical_conditions": profile.medical_conditions,
     }
@@ -209,6 +225,7 @@ class CoachToolExecutor:
             "get_workout_history": self.get_workout_history,
             "get_nutrition_history": self.get_nutrition_history,
             "get_workout_schedule": self.get_workout_schedule,
+            "get_nutrition_plan": self.get_nutrition_plan,
             "update_user_profile": self.update_user_profile,
             "log_manual_workout": self.log_manual_workout,
         }
@@ -342,6 +359,40 @@ class CoachToolExecutor:
                 }
                 for d, s in sorted(latest.items())
             ][:MAX_LISTED_ROWS],
+        }
+
+    def get_nutrition_plan(self) -> dict[str, Any]:
+        plan = (
+            self._db.execute(
+                select(NutritionPlan)
+                .where(NutritionPlan.user_id == self._user_id)
+                .order_by(NutritionPlan.created_at.desc(), NutritionPlan.id.desc())
+                .limit(1)
+            )
+            .scalar_one_or_none()
+        )
+        if plan is None:
+            return {
+                "has_plan": False,
+                "message": (
+                    "No daily nutrition plan found. Tell the user they can generate "
+                    "one in the app's Nutrition tab."
+                ),
+            }
+        return {
+            "has_plan": True,
+            "id": plan.id,
+            "goal": plan.goal,
+            "activity_level": plan.activity_level,
+            "diet_preference": plan.diet_preference,
+            "bmr": plan.bmr,
+            "tdee": plan.tdee,
+            "calorie_target": plan.calorie_target,
+            "protein_g": plan.protein_g,
+            "carbs_g": plan.carbs_g,
+            "fat_g": plan.fat_g,
+            "meals": plan.meals,
+            "created_at": plan.created_at.isoformat() if plan.created_at else None,
         }
 
     # -- writes --------------------------------------------------------------

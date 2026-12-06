@@ -19,6 +19,7 @@ from app.db.database import get_db
 from app.db.models import (
     ChatMessage,
     NutritionLog,
+    NutritionPlan,
     User,
     UserProfile,
     WorkoutLog,
@@ -29,13 +30,17 @@ from app.services.llm_service import (
     LLM_DEADLINE_SECONDS,
     chat_with_coach,
     evaluate_nutrition,
+    generate_nutrition_plan,
     generate_schedule,
 )
+from app.services.nutrition_service import calculate_nutrition_targets, plan_blocker
 from app.utils.schemas import (
     ChatRequest,
     ChatResponse,
     NutritionLogRequest,
     NutritionLogResponse,
+    NutritionPlanRequest,
+    NutritionPlanResponse,
     ScheduleRequest,
     WorkoutLogRequest,
     WorkoutLogResponse,
@@ -63,8 +68,11 @@ def _build_profile_context(db: Session, user_id: int) -> dict[str, Any]:
         return {}
 
     return {
+        "age": profile.age,
+        "sex": profile.sex,
         "weight_kg": profile.weight_kg,
         "height_cm": profile.height_cm,
+        "activity_level": profile.activity_level,
         "fitness_goal": profile.fitness_goal,
         "medical_conditions": profile.medical_conditions,
     }
@@ -274,6 +282,184 @@ def list_workout_schedules(
         .scalars()
         .all()
     )
+
+
+_GOAL_LABELS = {
+    "lose": "Lose weight",
+    "maintain": "Maintain weight",
+    "gain": "Gain weight",
+}
+
+
+@router.post(
+    "/nutrition/plan",
+    response_model=NutritionPlanResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Calculate daily calorie/macro targets and generate a meal plan",
+)
+async def create_nutrition_plan(
+    body: NutritionPlanRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> NutritionPlan:
+    """Compute nutrition targets from resolved profile inputs, suggest meals via LLM, and save."""
+    profile = db.execute(
+        select(UserProfile).where(UserProfile.user_id == current_user.id)
+    ).scalar_one_or_none()
+
+    age = body.age if body.age is not None else (profile.age if profile else None)
+    sex = body.sex if body.sex is not None else (profile.sex if profile else None)
+    weight_kg = (
+        body.weight_kg
+        if body.weight_kg is not None
+        else (profile.weight_kg if profile else None)
+    )
+    height_cm = (
+        body.height_cm
+        if body.height_cm is not None
+        else (profile.height_cm if profile else None)
+    )
+    activity_level = (
+        body.activity_level
+        if body.activity_level is not None
+        else (profile.activity_level if profile else None)
+    )
+
+    missing = [
+        name
+        for name, val in (
+            ("age", age),
+            ("sex", sex),
+            ("weight_kg", weight_kg),
+            ("height_cm", height_cm),
+            ("activity_level", activity_level),
+        )
+        if val is None
+    ]
+    if missing:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Missing required profile fields for nutrition plan: {', '.join(missing)}.",
+        )
+
+    medical_conditions = profile.medical_conditions if profile else None
+    blocker_message = plan_blocker(medical_conditions, body.goal)
+    if blocker_message:
+        raise HTTPException(status_code=422, detail=blocker_message)
+
+    try:
+        targets = calculate_nutrition_targets(
+            age=age,
+            sex=sex,
+            weight_kg=weight_kg,
+            height_cm=height_cm,
+            activity_level=activity_level,
+            goal=body.goal,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    plan_profile_context = {
+        "age": age,
+        "sex": sex,
+        "weight_kg": weight_kg,
+        "height_cm": height_cm,
+        "activity_level": activity_level,
+        "fitness_goal": (
+            profile.fitness_goal if profile and profile.fitness_goal else _GOAL_LABELS[body.goal]
+        ),
+        "medical_conditions": medical_conditions,
+    }
+
+    try:
+        meals = await asyncio.wait_for(
+            generate_nutrition_plan(
+                plan_profile_context,
+                targets.as_dict(),
+                body.goal,
+                body.diet_preference,
+            ),
+            timeout=LLM_DEADLINE_SECONDS,
+        )
+    except asyncio.TimeoutError as exc:
+        raise _too_slow("The AI Nutrition Plan service") from exc
+    except genai_errors.APIError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"AI Nutrition Plan service temporarily unavailable: {exc.message}",
+        ) from exc
+
+    if not meals:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The AI Nutrition Plan service returned no meals. Please try again.",
+        )
+
+    if profile is None:
+        profile = UserProfile(
+            user_id=current_user.id,
+            age=age,
+            sex=sex,
+            weight_kg=weight_kg,
+            height_cm=height_cm,
+            activity_level=activity_level,
+            fitness_goal=_GOAL_LABELS[body.goal],
+        )
+        db.add(profile)
+    else:
+        profile.age = age
+        profile.sex = sex
+        profile.weight_kg = weight_kg
+        profile.height_cm = height_cm
+        profile.activity_level = activity_level
+
+    plan = NutritionPlan(
+        user_id=current_user.id,
+        goal=body.goal,
+        activity_level=activity_level,
+        diet_preference=body.diet_preference,
+        age=age,
+        sex=sex,
+        weight_kg=weight_kg,
+        height_cm=height_cm,
+        bmr=targets.bmr,
+        tdee=targets.tdee,
+        calorie_target=targets.calorie_target,
+        protein_g=targets.protein_g,
+        carbs_g=targets.carbs_g,
+        fat_g=targets.fat_g,
+        meals=meals,
+    )
+    db.add(plan)
+    db.commit()
+    db.refresh(plan)
+    return plan
+
+
+@router.get(
+    "/nutrition/plan",
+    response_model=NutritionPlanResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Fetch the user's latest saved daily nutrition plan",
+)
+def get_latest_nutrition_plan(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> NutritionPlan:
+    """Return the user's newest nutrition plan, or 404 if none has been created yet."""
+    plan = db.execute(
+        select(NutritionPlan)
+        .where(NutritionPlan.user_id == current_user.id)
+        .order_by(NutritionPlan.created_at.desc(), NutritionPlan.id.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+
+    if plan is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No nutrition plan found. Generate a plan first.",
+        )
+    return plan
 
 
 @router.post(

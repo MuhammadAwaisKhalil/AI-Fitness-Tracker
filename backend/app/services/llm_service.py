@@ -26,6 +26,7 @@ from google.genai import types
 
 from app.services.coach_tools import COACH_TOOL_DECLARATIONS, CoachToolExecutor
 from app.utils.schemas import (
+    NutritionMealItem,
     NutritionValidationResult,
     ScheduleExerciseItem,
     ScheduleRequest,
@@ -71,10 +72,13 @@ _CHAT_SYSTEM_INSTRUCTION = (
     "You are a strict but supportive AI Fitness Coach. You are NOT a doctor. "
     "Refuse medical diagnoses, coding, or general trivia. Answer fitness questions "
     "using the provided user profile context. "
-    "If the user asks about their past performance, nutrition or workout schedule, "
+    "If the user asks about their past performance, nutrition logs, daily nutrition plan "
+    "(calorie or macro targets and planned meals), or workout schedule, "
     "or asks to log a "
     "manual workout or update their weight/injuries, you MUST use the provided tools "
-    "to execute the action before answering. Do not hallucinate database records. "
+    "to execute the action before answering. Never invent calorie or macro targets; "
+    "call get_nutrition_plan to check their saved plan or direct them to create one in "
+    "the Nutrition tab. Do not hallucinate database records. "
     "Tools always act on the signed-in user. If a tool returns an error, explain it "
     "or ask the user for the missing details instead of claiming the action succeeded."
 )
@@ -233,6 +237,56 @@ async def generate_schedule(
         return [item.model_dump() for item in response.parsed]
     raw_items = json.loads(response.text)
     return [ScheduleExerciseItem.model_validate(item).model_dump() for item in raw_items]
+
+
+_NUTRITION_PLAN_SYSTEM_INSTRUCTION = (
+    "You are a nutrition coach, NOT a doctor. You suggest daily meal plans to hit exact "
+    "pre-calculated nutrition targets. The given calorie and macro targets are fixed and "
+    "must NEVER be changed or recalculated. Your ONLY job is to suggest realistic meals. "
+    "Return a JSON array of meals whose combined totals are within 5% of the calorie_target, "
+    "with protein_g, carbs_g, and fat_g as close as possible to the given targets. "
+    "Use common, affordable foods with realistic household portions. "
+    "Strictly respect the diet_preference, allergies, injuries, and medical_conditions "
+    "provided in the JSON context. For any medical condition, keep meals simple and general, "
+    "and make NO medical claims."
+)
+
+
+async def generate_nutrition_plan(
+    profile_context: dict[str, Any],
+    targets: dict[str, int],
+    goal: str,
+    diet_preference: str | None,
+    meals_per_day: int = 4,
+) -> list[dict[str, Any]]:
+    """Suggest daily meals matching pre-calculated calorie and macro targets."""
+    client = _get_client()
+    payload = {
+        "profile_context": profile_context,
+        "targets": targets,
+        "goal": goal,
+        "diet_preference": diet_preference,
+        "meals_per_day": meals_per_day,
+    }
+    prompt = (
+        f"Nutrition plan context (JSON): {json.dumps(payload, default=str)}\n"
+        f"Suggest exactly {meals_per_day} meals for one day as a JSON array of objects "
+        "with keys: meal_name, description, calories, protein_g, carbs_g, fat_g."
+    )
+    async with client.aio:
+        response = await client.aio.models.generate_content(
+            model=COACH_MODEL,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                system_instruction=_NUTRITION_PLAN_SYSTEM_INSTRUCTION,
+                response_mime_type="application/json",
+                response_schema=list[NutritionMealItem],
+            ),
+        )
+    if response.parsed is not None:
+        return [item.model_dump() for item in response.parsed]
+    raw_items = json.loads(response.text)
+    return [NutritionMealItem.model_validate(item).model_dump() for item in raw_items]
 
 
 async def _generate_with_tools(
