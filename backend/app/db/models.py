@@ -74,6 +74,9 @@ class UserProfile(Base):
     )
     weight_kg: Mapped[float] = mapped_column(Float, nullable=False)
     height_cm: Mapped[float] = mapped_column(Float, nullable=False)
+    age: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    sex: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    activity_level: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
     fitness_goal: Mapped[str] = mapped_column(String(255), nullable=False)
     medical_conditions: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -189,3 +192,42 @@ class ChatMessage(Base):
 
     def __repr__(self) -> str:
         return f"<ChatMessage id={self.id} user_id={self.user_id} role={self.role!r}>"
+
+
+class NutritionPlan(Base):
+    """Generated daily nutrition plan with snapshot inputs, targets, and meals."""
+
+    __tablename__ = "nutrition_plans"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    goal: Mapped[str] = mapped_column(String(20), nullable=False)
+    activity_level: Mapped[str] = mapped_column(String(30), nullable=False)
+    diet_preference: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    age: Mapped[int] = mapped_column(Integer, nullable=False)
+    sex: Mapped[str] = mapped_column(String(20), nullable=False)
+    weight_kg: Mapped[float] = mapped_column(Float, nullable=False)
+    height_cm: Mapped[float] = mapped_column(Float, nullable=False)
+    bmr: Mapped[int] = mapped_column(Integer, nullable=False)
+    tdee: Mapped[int] = mapped_column(Integer, nullable=False)
+    calorie_target: Mapped[int] = mapped_column(Integer, nullable=False)
+    protein_g: Mapped[int] = mapped_column(Integer, nullable=False)
+    carbs_g: Mapped[int] = mapped_column(Integer, nullable=False)
+    fat_g: Mapped[int] = mapped_column(Integer, nullable=False)
+    meals: Mapped[list] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+        index=True,
+    )
+
+    def __repr__(self) -> str:
+        return (
+            f"<NutritionPlan id={self.id} user_id={self.user_id} "
+            f"goal={self.goal!r} calorie_target={self.calorie_target}>"
+        )

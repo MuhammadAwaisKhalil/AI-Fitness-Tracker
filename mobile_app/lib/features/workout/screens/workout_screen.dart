@@ -1,11 +1,14 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
+import '../../../core/theme/app_theme.dart';
+import '../../../core/theme/ui_kit.dart';
+import '../../../core/utils/voice_coach.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/utils/camera_utils.dart';
-import '../../../core/utils/voice_coach.dart';
 import '../../../ml/form_rules.dart';
 import '../../../ml/models/exercise_spec.dart';
 import '../../../ml/pose_service.dart';
@@ -14,7 +17,9 @@ import '../widgets/control_buttons.dart';
 import '../widgets/hud_overlay.dart';
 import '../widgets/movement_simulation_box.dart';
 import '../widgets/skeleton_painter.dart';
+import '../widgets/range_gauge.dart';
 import '../widgets/workout_summary_dialog.dart';
+import '../pose_view.dart';
 
 /// Focused, full-screen AI Workout Session.
 /// Turns on the hardware camera ONLY during the active workout, provides
@@ -53,10 +58,12 @@ class _WorkoutScreenState extends State<WorkoutScreen>
   bool _isMinimized = false;
 
   // MoCap Box Maximized Mode: Expand avatar stage to center
-  bool _isMocapMaximized = false;
+  bool _mocapExpanded = false;
+  bool _showMocap = true;
 
   // Full-screen skeleton overlay (disabled by default in favor of PiP Simulation Box)
-  bool _showFullScreenSkeleton = false;
+  bool _showSkeleton = true;
+  bool _showSetupTips = true;
 
   // Pre-Workout Countdown (3, 2, 1, GO!)
   int _countdownSeconds = 3;
@@ -64,15 +71,21 @@ class _WorkoutScreenState extends State<WorkoutScreen>
   Timer? _countdownTimer;
 
   // Visual cues for exercise switching
-  bool _showSwitchPrompt = false;
-  Timer? _switchPromptTimer;
 
   // Toast / feedback message when toggling mirror
   String? _mirrorToast;
   Timer? _mirrorToastTimer;
 
-  Map<String, dynamic> _currentJoints = {};
-  Size _imageSize = Size.zero;
+  final PoseSmoother _smoother = PoseSmoother();
+  PoseView _pose = PoseView.empty;
+
+  bool get _isFrontCamera =>
+      _cameraController?.description.lensDirection == CameraLensDirection.front;
+
+  /// The camera plugin already shows the front camera like a mirror (the
+  /// same assumption ML Kit's own Flutter sample makes). The preview is only
+  /// flipped when that differs from what the user picked.
+  bool get _flipPreview => _isFrontCamera != _isMirrored;
 
   @override
   void initState() {
@@ -81,38 +94,50 @@ class _WorkoutScreenState extends State<WorkoutScreen>
     _selectedExerciseKey = widget.initialExerciseKey;
     _poseService = PoseService();
     _repCounter = RepCounter(exercises[_selectedExerciseKey] ?? exercises['1']!);
-    _startPreWorkoutCountdown();
-    _initCamera();
+    VoiceCoach.instance.init(); // loads the on/off setting, warms up speech
+    // Opening the camera blocks the platform thread for a moment; doing it
+    // while the page slides in made the transition freeze. Wait for it.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _initAfterTransition());
+  }
+
+  bool _countdownStarted = false;
+
+  void _initAfterTransition() {
+    if (!mounted) return;
+    final anim = ModalRoute.of(context)?.animation;
+    if (anim == null || anim.isCompleted) {
+      _initCamera();
+      return;
+    }
+    void listener(AnimationStatus status) {
+      if (status == AnimationStatus.completed ||
+          status == AnimationStatus.dismissed) {
+        anim.removeStatusListener(listener);
+        if (mounted && status == AnimationStatus.completed) _initCamera();
+      }
+    }
+
+    anim.addStatusListener(listener);
   }
 
   void _startPreWorkoutCountdown() {
     _countdownTimer?.cancel();
     _countdownSeconds = 3;
     _isCountingDown = true;
+    VoiceCoach.instance.onCountdown(_countdownSeconds);
 
     _countdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (!mounted) return;
       if (_countdownSeconds > 1) {
         HapticFeedback.selectionClick();
         setState(() => _countdownSeconds--);
+        VoiceCoach.instance.onCountdown(_countdownSeconds);
       } else {
-        HapticFeedback.mediumImpact();
+        VoiceCoach.instance.onStart(
+          exercises[_selectedExerciseKey]?.name ?? 'your set',
+        );
         timer.cancel();
-        setState(() {
-          _isCountingDown = false;
-          _showSwitchPrompt = true;
-        });
-        _triggerSwitchCue();
-      }
-    });
-  }
-
-  void _triggerSwitchCue() {
-    _switchPromptTimer?.cancel();
-    setState(() => _showSwitchPrompt = true);
-    _switchPromptTimer = Timer(const Duration(seconds: 4), () {
-      if (mounted) {
-        setState(() => _showSwitchPrompt = false);
+        setState(() => _isCountingDown = false);
       }
     });
   }
@@ -122,8 +147,8 @@ class _WorkoutScreenState extends State<WorkoutScreen>
     setState(() {
       _isMirrored = !_isMirrored;
       _mirrorToast = _isMirrored
-          ? '🪞 Mirror Mode: ON (Natural Reflection)'
-          : '📷 Mirror Mode: OFF (Normal Camera)';
+          ? 'Mirror on: moves like a reflection'
+          : 'Mirror off: true camera view';
     });
 
     _mirrorToastTimer?.cancel();
@@ -134,10 +159,10 @@ class _WorkoutScreenState extends State<WorkoutScreen>
     });
   }
 
-  void _toggleMocapMaximize() {
+  void _toggleMocapExpanded() {
     HapticFeedback.selectionClick();
     setState(() {
-      _isMocapMaximized = !_isMocapMaximized;
+      _mocapExpanded = !_mocapExpanded;
     });
   }
 
@@ -145,8 +170,8 @@ class _WorkoutScreenState extends State<WorkoutScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _countdownTimer?.cancel();
-    _switchPromptTimer?.cancel();
     _mirrorToastTimer?.cancel();
+    VoiceCoach.instance.stop();
 
     final ctrl = _cameraController;
     _cameraController = null;
@@ -239,6 +264,11 @@ class _WorkoutScreenState extends State<WorkoutScreen>
       _isMirrored =
           cameraDescription.lensDirection == CameraLensDirection.front;
     });
+    // Count down only once the user can see themselves (not on camera switch).
+    if (!_countdownStarted) {
+      _countdownStarted = true;
+      _startPreWorkoutCountdown();
+    }
 
     _startCameraStream();
   }
@@ -281,13 +311,14 @@ class _WorkoutScreenState extends State<WorkoutScreen>
     if (!mounted || !identical(capturedCtrl, _cameraController)) return;
 
     setState(() {
-      _currentJoints = result.joints;
-      _imageSize = Size(image.width.toDouble(), image.height.toDouble());
-      _repCounter.update(_currentJoints);
-
-      if (_repCounter.stage == 'moving' || _repCounter.stage == 'holding') {
-        _showSwitchPrompt = false;
-      }
+      final upright = uprightImageSize(
+        rawSize: Size(image.width.toDouble(), image.height.toDouble()),
+        sensorOrientation: capturedCtrl.description.sensorOrientation,
+        isAndroid: Platform.isAndroid,
+      );
+      _pose = _smoother.update(result.joints, upright);
+      _repCounter.update(result.joints);
+      if (_repCounter.stage != 'waiting') _showSetupTips = false;
     });
   }
 
@@ -298,7 +329,9 @@ class _WorkoutScreenState extends State<WorkoutScreen>
         _selectedExerciseKey = key;
         _repCounter.switchExercise(exercises[key]!);
       });
-      _triggerSwitchCue();
+      if (!_isCountingDown) {
+        VoiceCoach.instance.onExerciseSwitched(exercises[key]!.name);
+      }
     }
   }
 
@@ -316,9 +349,15 @@ class _WorkoutScreenState extends State<WorkoutScreen>
 
   void _onFinishSet() {
     final currentSpec = exercises[_selectedExerciseKey]!;
+    VoiceCoach.instance.onSetFinished(
+      _repCounter.reps,
+      currentSpec.isHoldBased,
+    );
     showDialog(
       context: context,
-      barrierDismissible: true,
+      // Tapping outside used to close the dialog and silently drop the set;
+      // the user now picks Save or Discard explicitly.
+      barrierDismissible: false,
       builder: (ctx) => WorkoutSummaryDialog(
         exerciseName: currentSpec.name,
         totalReps: _repCounter.reps,
@@ -341,29 +380,30 @@ class _WorkoutScreenState extends State<WorkoutScreen>
       final shouldExit = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          backgroundColor: const Color(0xFF141824),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-          title: const Text('End Current Set?',
-              style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+          title: const Text('End this set?'),
           content: Text(
-            'You completed ${_repCounter.reps} reps of ${exercises[_selectedExerciseKey]?.name ?? 'exercise'}. Would you like to finish or discard?',
-            style: const TextStyle(color: Colors.white70),
+            'You did ${_repCounter.reps} reps of '
+            '${exercises[_selectedExerciseKey]?.name ?? 'this exercise'}. '
+            'Save them first, or leave without saving?',
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, true), // Discard and exit
-              child: const Text('Discard & Exit', style: TextStyle(color: Colors.white54)),
+              style: TextButton.styleFrom(
+                foregroundColor: AppColors.textSecondary,
+              ),
+              child: const Text('Discard'),
             ),
             ElevatedButton(
               style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF00E5FF),
-                foregroundColor: Colors.black,
+                minimumSize: const Size(0, 44),
+                padding: const EdgeInsets.symmetric(horizontal: 18),
               ),
               onPressed: () {
                 Navigator.pop(ctx, false);
                 _onFinishSet();
               },
-              child: const Text('View Summary', style: TextStyle(fontWeight: FontWeight.bold)),
+              child: const Text('Review & Save'),
             ),
           ],
         ),
@@ -383,7 +423,8 @@ class _WorkoutScreenState extends State<WorkoutScreen>
     setState(() {
       _isSwitchingCamera = true;
       _isCameraInitialized = false;
-      _currentJoints = {};
+      _pose = PoseView.empty;
+      _smoother.reset();
       _isProcessingFrame = false;
     });
 
@@ -405,24 +446,55 @@ class _WorkoutScreenState extends State<WorkoutScreen>
   Widget build(BuildContext context) {
     if (_errorMessage != null) {
       return Scaffold(
-        backgroundColor: Colors.black,
-        body: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24.0),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  _errorMessage!,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.redAccent, fontSize: 16),
-                ),
-                const SizedBox(height: 16),
-                ElevatedButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('Return to Home'),
-                ),
-              ],
+        backgroundColor: AppColors.background,
+        body: SafeArea(
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(28.0),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const IconBadge(
+                    icon: Icons.no_photography_outlined,
+                    size: 72,
+                    color: AppColors.danger,
+                  ),
+                  const SizedBox(height: 20),
+                  const Text(
+                    "Camera isn't available",
+                    style: TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 20,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Form tracking needs the camera. Check that camera access '
+                    'is allowed for this app in your phone settings.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: AppColors.textSecondary,
+                      height: 1.4,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    _errorMessage!,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: AppColors.textMuted,
+                      fontSize: 12,
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+                  PrimaryButton(
+                    label: 'Back to Home',
+                    leadingIcon: Icons.arrow_back_rounded,
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -431,21 +503,32 @@ class _WorkoutScreenState extends State<WorkoutScreen>
 
     if (!_isCameraInitialized || _cameraController == null) {
       return Scaffold(
-        backgroundColor: Colors.black,
+        backgroundColor: AppColors.background,
         body: Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const CircularProgressIndicator(color: Color(0xFF00E5FF)),
-              const SizedBox(height: 16),
-              const Text(
-                'Starting Vision Camera...',
-                style: TextStyle(color: Colors.white70, fontSize: 14),
+              const BrandMark(size: 64, glow: true, animate: true),
+              const SizedBox(height: 28),
+              const SizedBox(
+                width: 140,
+                child: LinearProgressIndicator(minHeight: 3),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 16),
+              Text(
+                _isSwitchingCamera ? 'Switching camera...' : 'Starting camera...',
+                style: const TextStyle(
+                  color: AppColors.textSecondary,
+                  fontSize: 14,
+                ),
+              ),
+              const SizedBox(height: 20),
               TextButton(
                 onPressed: () => Navigator.pop(context),
-                child: const Text('Cancel', style: TextStyle(color: Colors.white38)),
+                style: TextButton.styleFrom(
+                  foregroundColor: AppColors.textSecondary,
+                ),
+                child: const Text('Cancel'),
               ),
             ],
           ),
@@ -454,310 +537,461 @@ class _WorkoutScreenState extends State<WorkoutScreen>
     }
 
     final ctrl = _cameraController!;
-    final double simBoxBottom = _isMinimized ? 65.0 : 210.0;
+    final spec = exercises[_selectedExerciseKey]!;
+    final media = MediaQuery.of(context);
+    final pad = media.padding;
+    final compact = media.size.height < 700;
+    final mocapSize = compact ? const Size(118, 158) : const Size(132, 178);
 
-    return Scaffold(
-      backgroundColor: Colors.black,
-      body: GestureDetector(
-        onTap: () {
-          if (_isMinimized) {
-            _onToggleMinimize();
-          }
-        },
-        behavior: HitTestBehavior.opaque,
-        child: Stack(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _onExitWorkout();
+      },
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: Stack(
           fit: StackFit.expand,
           children: [
-            // 1. Live camera preview with True 2D Horizontal Mirroring
-            Center(
-              child: Transform.scale(
-                scaleX: _isMirrored ? -1.0 : 1.0,
-                alignment: Alignment.center,
-                child: CameraPreview(ctrl),
+            // 1. Camera filling the screen, with the skeleton drawn in the
+            //    very same box so joints line up with the image.
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: _isMinimized ? _onToggleMinimize : null,
+              child: _CameraStage(
+                controller: ctrl,
+                flipPreview: _flipPreview,
+                overlay: _showSkeleton
+                    ? (visible) => CustomPaint(
+                          painter: SkeletonPainter(
+                            pose: _pose,
+                            mirror: _isMirrored,
+                            chain: _repCounter.trackedChain,
+                            angle: _repCounter.angle,
+                            visible: visible,
+                          ),
+                        )
+                    : null,
               ),
             ),
 
-            // 2. Optional Full-Screen Skeleton Overlay
-            if (_showFullScreenSkeleton)
-              Positioned.fill(
-                child: CustomPaint(
-                  painter: SkeletonPainter(
-                    joints: _currentJoints,
-                    imageSize: _imageSize,
-                    isMirrored: _isMirrored,
-                  ),
-                ),
-              ),
+            // 2. Soft top and bottom shades so the HUD reads on any scene.
+            const IgnorePointer(child: _EdgeShade()),
 
-            // 3. Isolated Motion Capture (MoCap) Avatar Simulation Box
-            if (_isMocapMaximized)
+            // 3. HUD.
+            if (!_isMinimized && !_mocapExpanded) ...[
               Positioned(
-                top: 80,
-                left: 16,
-                right: 16,
-                bottom: 85,
-                child: MovementSimulationBox(
-                  joints: _currentJoints,
-                  imageSize: _imageSize,
-                  counter: _repCounter,
-                  isMirrored: _isMirrored,
-                  isFullScreenSkeleton: _showFullScreenSkeleton,
-                  isMaximized: true,
-                  onToggleMaximize: _toggleMocapMaximize,
-                  onToggleFullScreenSkeleton: () {
-                    setState(() {
-                      _showFullScreenSkeleton = !_showFullScreenSkeleton;
-                    });
-                  },
-                ),
-              )
-            else
-              AnimatedPositioned(
-                duration: const Duration(milliseconds: 250),
-                curve: Curves.easeOutCubic,
-                bottom: simBoxBottom,
-                right: 12.0,
-                width: 155,
-                height: 215,
-                child: MovementSimulationBox(
-                  joints: _currentJoints,
-                  imageSize: _imageSize,
-                  counter: _repCounter,
-                  isMirrored: _isMirrored,
-                  isFullScreenSkeleton: _showFullScreenSkeleton,
-                  isMaximized: false,
-                  onToggleMaximize: _toggleMocapMaximize,
-                  onToggleFullScreenSkeleton: () {
-                    setState(() {
-                      _showFullScreenSkeleton = !_showFullScreenSkeleton;
-                    });
-                  },
-                ),
-              ),
-
-            // 4. Top-Left Exit Button (clean return to Dashboard)
-            if (!_isMocapMaximized)
-              Positioned(
-                top: _isMinimized ? 55 : 55,
+                top: pad.top + 10,
                 left: 12,
-                child: InkWell(
-                  onTap: _onExitWorkout,
-                  borderRadius: BorderRadius.circular(20),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withOpacity(0.70),
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: Colors.white24),
-                    ),
-                    child: const Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.arrow_back_ios_new, size: 12, color: Colors.white70),
-                        SizedBox(width: 4),
-                        Text(
-                          'EXIT',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 10,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-
-            // 5. Floating Quick Mirror Toggle Button (Top-Right)
-            if (!_isMocapMaximized)
-              Positioned(
-                top: _isMinimized ? 55 : 175,
                 right: 12,
-                child: InkWell(
-                  onTap: _toggleMirror,
-                  borderRadius: BorderRadius.circular(16),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withOpacity(0.70),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: _isMirrored
-                            ? const Color(0xFF00E5FF)
-                            : Colors.white24,
-                        width: 1.0,
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withOpacity(0.5),
-                          blurRadius: 6,
-                        ),
-                      ],
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          _isMirrored ? Icons.flip : Icons.flip_outlined,
-                          size: 13,
-                          color: _isMirrored
-                              ? const Color(0xFF00E5FF)
-                              : Colors.white60,
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          _isMirrored ? 'MIRROR: ON' : 'MIRROR: OFF',
-                          style: TextStyle(
-                            color: _isMirrored
-                                ? const Color(0xFF00E5FF)
-                                : Colors.white60,
-                            fontSize: 9,
-                            fontWeight: FontWeight.bold,
-                            letterSpacing: 0.5,
-                          ),
-                        ),
-                      ],
+                child: WorkoutTopBar(
+                  spec: spec,
+                  onClose: _onExitWorkout,
+                  onPickExercise: _pickExercise,
+                  onFocus: _onToggleMinimize,
+                  menu: _buildMenu(),
+                ),
+              ),
+              Positioned(
+                top: pad.top + 68,
+                left: 12,
+                child: RepPanel(counter: _repCounter),
+              ),
+              Positioned(
+                top: pad.top + 68,
+                right: 12,
+                child: FormRing(counter: _repCounter),
+              ),
+              if (!spec.isHoldBased || _repCounter.angle != null)
+                Positioned(
+                  top: pad.top + 160,
+                  right: 30,
+                  height: compact ? 150 : 200,
+                  child: RangeGauge(counter: _repCounter),
+                ),
+              if (_showSetupTips && !_isCountingDown)
+                Positioned(
+                  left: 12,
+                  right: 12,
+                  top: pad.top + (compact ? 176 : 196),
+                  child: FadeSlideIn(
+                    child: SetupCard(
+                      spec: spec,
+                      onDismiss: () => setState(() => _showSetupTips = false),
                     ),
                   ),
                 ),
-              ),
+            ],
 
-            // 6. Mirror Toast Banner Feedback
-            if (_mirrorToast != null)
-              Positioned(
-                top: 120,
-                left: 30,
-                right: 30,
-                child: AnimatedOpacity(
-                  opacity: _mirrorToast != null ? 1.0 : 0.0,
-                  duration: const Duration(milliseconds: 200),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF1E1E1E).withOpacity(0.95),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                          color: const Color(0xFF00E5FF).withOpacity(0.6)),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withOpacity(0.6),
-                          blurRadius: 10,
-                        ),
-                      ],
-                    ),
-                    child: Text(
-                      _mirrorToast!,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-
-            // 7. Telemetry HUD (Full or Minimized Pill)
-            if (!_isMocapMaximized)
-              Positioned(
-                top: 0,
-                left: 0,
-                right: 0,
-                child: HudOverlay(
+            // 4. Motion capture panel (corner card or expanded stage).
+            if (_showMocap && !_isMinimized)
+              AnimatedPositioned(
+                duration: const Duration(milliseconds: 320),
+                curve: Curves.easeOutCubic,
+                left: _mocapExpanded
+                    ? 12
+                    : media.size.width - mocapSize.width - 12,
+                right: 12,
+                top: _mocapExpanded
+                    ? pad.top + 12
+                    : media.size.height -
+                        pad.bottom -
+                        mocapSize.height -
+                        (compact ? 150 : 166),
+                bottom: _mocapExpanded
+                    ? pad.bottom + 12
+                    : pad.bottom + (compact ? 150 : 166),
+                child: MocapView(
+                  pose: _pose,
                   counter: _repCounter,
-                  showSwitchPrompt: _showSwitchPrompt,
-                  isMinimized: _isMinimized,
-                  onToggleMinimize: _onToggleMinimize,
-                  onDismissSwitchPrompt: () {
-                    setState(() => _showSwitchPrompt = false);
-                  },
+                  mirror: _isMirrored,
+                  expanded: _mocapExpanded,
+                  onToggleExpand: _toggleMocapExpanded,
+                  onHide: () => setState(() => _showMocap = false),
                 ),
               ),
 
-            // 8. Control Buttons Bar (Full or Minimized Capsule)
-            if (!_isMocapMaximized)
+            // 5. Feedback and controls.
+            if (!_isMinimized && !_mocapExpanded)
               Positioned(
-                bottom: 0,
+                left: 12,
+                right: 12,
+                bottom: pad.bottom + 14,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    FeedbackBanner(counter: _repCounter),
+                    const SizedBox(height: 10),
+                    WorkoutBottomBar(
+                      counter: _repCounter,
+                      onReset: _onReset,
+                      onFinishSet: _onFinishSet,
+                      mocapVisible: _showMocap,
+                      onToggleMocap: () {
+                        HapticFeedback.selectionClick();
+                        setState(() => _showMocap = !_showMocap);
+                      },
+                    ),
+                  ],
+                ),
+              ),
+
+            // 6. Focus mode: only the count and the feedback line.
+            if (_isMinimized) ...[
+              Positioned(
+                top: pad.top + 12,
                 left: 0,
                 right: 0,
-                child: ControlButtons(
-                  exercises: exercises,
-                  selectedKey: _selectedExerciseKey,
-                  onExerciseChanged: _onExerciseChanged,
-                  onReset: _onReset,
-                  onFinishSet: _onFinishSet,
-                  onSwitchCamera:
-                      _availableCameras.length > 1 ? _onSwitchCamera : null,
-                  isMinimized: _isMinimized,
-                  onToggleMinimize: _onToggleMinimize,
-                  isMirrored: _isMirrored,
-                  onToggleMirror: _toggleMirror,
+                child: Center(
+                  child: FocusPill(
+                    counter: _repCounter,
+                    onExit: _onToggleMinimize,
+                  ),
                 ),
               ),
+              Positioned(
+                left: 12,
+                right: 12,
+                bottom: pad.bottom + 14,
+                child: FeedbackBanner(counter: _repCounter),
+              ),
+            ],
 
-            // 9. PRE-WORKOUT COUNTDOWN OVERLAY (3, 2, 1, GO!)
-            if (_isCountingDown)
-              Positioned.fill(
-                child: Container(
-                  color: Colors.black.withOpacity(0.75),
-                  child: Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          exercises[_selectedExerciseKey]?.name.toUpperCase() ??
-                              'WORKOUT',
-                          style: const TextStyle(
-                            color: Color(0xFF00E5FF),
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                            letterSpacing: 2.0,
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        Container(
-                          width: 100,
-                          height: 100,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                                color: const Color(0xFF00E5FF), width: 3),
-                            boxShadow: [
-                              BoxShadow(
-                                color: const Color(0xFF00E5FF).withOpacity(0.35),
-                                blurRadius: 20,
-                              ),
-                            ],
-                          ),
-                          child: Center(
-                            child: Text(
-                              '$_countdownSeconds',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 48,
-                                fontWeight: FontWeight.w900,
-                              ),
+            // 7. Short toast for view changes.
+            Positioned(
+              top: pad.top + 70,
+              left: 40,
+              right: 40,
+              child: IgnorePointer(
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 200),
+                  child: _mirrorToast == null
+                      ? const SizedBox.shrink()
+                      : GlassPanel(
+                          key: ValueKey(_mirrorToast),
+                          radius: 999,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 10),
+                          borderColor: AppColors.lime.withValues(alpha: 0.5),
+                          child: Text(
+                            _mirrorToast!,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
                             ),
                           ),
                         ),
-                        const SizedBox(height: 18),
-                        const Text(
-                          'Step back into camera view...',
-                          style: TextStyle(
-                            color: Colors.white70,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
                 ),
               ),
+            ),
+
+            // 8. Countdown.
+            if (_isCountingDown) _buildCountdown(spec),
           ],
+        ),
+      ),
+    );
+  }
+
+  void _pickExercise() {
+    HapticFeedback.selectionClick();
+    showExercisePicker(
+      context,
+      exercises: exercises,
+      selectedKey: _selectedExerciseKey,
+      hasProgress: _repCounter.reps > 0,
+      onSelected: (key) {
+        _onExerciseChanged(key);
+        setState(() => _showSetupTips = true);
+      },
+    );
+  }
+
+  void _toast(String text) {
+    setState(() => _mirrorToast = text);
+    _mirrorToastTimer?.cancel();
+    _mirrorToastTimer = Timer(const Duration(seconds: 2), () {
+      if (mounted) setState(() => _mirrorToast = null);
+    });
+  }
+
+  Widget _buildMenu() {
+    return PopupMenuButton<String>(
+      tooltip: 'View options',
+      color: AppColors.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: const BorderSide(color: AppColors.border),
+      ),
+      offset: const Offset(0, 54),
+      onSelected: (v) {
+        HapticFeedback.selectionClick();
+        switch (v) {
+          case 'mirror':
+            _toggleMirror();
+          case 'skeleton':
+            setState(() => _showSkeleton = !_showSkeleton);
+            _toast(_showSkeleton ? 'Skeleton on' : 'Skeleton off');
+          case 'mocap':
+            setState(() => _showMocap = !_showMocap);
+          case 'focus':
+            _onToggleMinimize();
+          case 'flip':
+            _onSwitchCamera();
+        }
+      },
+      itemBuilder: (_) => [
+        _menuItem('mirror', Icons.flip_rounded, 'Mirror view', _isMirrored),
+        _menuItem('skeleton', Icons.timeline_rounded, 'Skeleton on camera',
+            _showSkeleton),
+        _menuItem('mocap', Icons.view_in_ar_rounded, 'Motion capture panel',
+            _showMocap),
+        _menuItem('focus', Icons.center_focus_strong_rounded, 'Focus mode',
+            null),
+        if (_availableCameras.length > 1)
+          _menuItem('flip', Icons.cameraswitch_rounded, 'Switch camera', null),
+      ],
+      child: const IgnorePointer(
+        child: GlassIconButton(
+          icon: Icons.tune_rounded,
+          tooltip: 'View options',
+          onPressed: null,
+        ),
+      ),
+    );
+  }
+
+  PopupMenuItem<String> _menuItem(
+      String value, IconData icon, String label, bool? checked) {
+    return PopupMenuItem<String>(
+      value: value,
+      child: Row(
+        children: [
+          Icon(icon, size: 20, color: AppColors.textSecondary),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(label,
+                style: const TextStyle(color: AppColors.textPrimary)),
+          ),
+          if (checked != null)
+            Icon(
+              checked
+                  ? Icons.check_circle_rounded
+                  : Icons.radio_button_unchecked_rounded,
+              size: 20,
+              color: checked ? AppColors.lime : AppColors.textMuted,
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCountdown(ExerciseSpec spec) {
+    return Positioned.fill(
+      child: Container(
+        color: Colors.black.withValues(alpha: 0.72),
+        padding: const EdgeInsets.symmetric(horizontal: 32),
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                spec.name.toUpperCase(),
+                style: const TextStyle(
+                  color: AppColors.lime,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 2.0,
+                ),
+              ),
+              const SizedBox(height: 16),
+              SizedBox(
+                width: 140,
+                height: 140,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    TweenAnimationBuilder<double>(
+                      key: ValueKey(_countdownSeconds),
+                      tween: Tween(begin: 1, end: 0),
+                      duration: const Duration(seconds: 1),
+                      builder: (context, v, _) => SizedBox.expand(
+                        child: CircularProgressIndicator(
+                          value: v,
+                          strokeWidth: 7,
+                          strokeCap: StrokeCap.round,
+                          color: AppColors.lime,
+                          backgroundColor: Colors.white.withValues(alpha: 0.12),
+                        ),
+                      ),
+                    ),
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 260),
+                      transitionBuilder: (child, anim) => ScaleTransition(
+                        scale: Tween(begin: 1.6, end: 1.0).animate(
+                          CurvedAnimation(parent: anim, curve: Curves.easeOutBack),
+                        ),
+                        child: FadeTransition(opacity: anim, child: child),
+                      ),
+                      child: Text(
+                        '$_countdownSeconds',
+                        key: ValueKey(_countdownSeconds),
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 60,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 22),
+              Text(
+                spec.setupInstruction,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  height: 1.4,
+                ),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Prop your phone up and step back',
+                style: TextStyle(color: Colors.white60, fontSize: 13),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Camera preview scaled to cover the screen (no letterbox bars). The
+/// [overlay] shares the preview's box, so it lines up pixel for pixel.
+class _CameraStage extends StatelessWidget {
+  final CameraController controller;
+  final bool flipPreview;
+  /// Builds the overlay; receives the part of the preview box that is
+  /// actually on screen after the cover crop, so labels can stay visible.
+  final Widget Function(Rect visible)? overlay;
+
+  const _CameraStage({
+    required this.controller,
+    required this.flipPreview,
+    this.overlay,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final preview = controller.value.previewSize;
+    // previewSize is reported landscape; the app runs in portrait.
+    final w = preview == null ? 3.0 : math.min(preview.width, preview.height);
+    final h = preview == null ? 4.0 : math.max(preview.width, preview.height);
+    return LayoutBuilder(
+      builder: (context, box) {
+        var visible = Rect.fromLTWH(0, 0, w, h);
+        if (box.hasBoundedWidth && box.hasBoundedHeight) {
+          final s = math.max(box.maxWidth / w, box.maxHeight / h);
+          visible = Rect.fromCenter(
+            center: Offset(w / 2, h / 2),
+            width: box.maxWidth / s,
+            height: box.maxHeight / s,
+          );
+        }
+        return _stage(w, h, visible);
+      },
+    );
+  }
+
+  Widget _stage(double w, double h, Rect visible) {
+    final overlay = this.overlay;
+    return ClipRect(
+      child: FittedBox(
+        fit: BoxFit.cover,
+        child: SizedBox(
+          width: w,
+          height: h,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              RepaintBoundary(
+                child: Transform.flip(
+                  flipX: flipPreview,
+                  child: CameraPreview(controller),
+                ),
+              ),
+              if (overlay != null) RepaintBoundary(child: overlay(visible)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _EdgeShade extends StatelessWidget {
+  const _EdgeShade();
+
+  @override
+  Widget build(BuildContext context) {
+    return const DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Color(0x99000000),
+            Color(0x00000000),
+            Color(0x00000000),
+            Color(0xB3000000),
+          ],
+          stops: [0, 0.22, 0.62, 1],
         ),
       ),
     );

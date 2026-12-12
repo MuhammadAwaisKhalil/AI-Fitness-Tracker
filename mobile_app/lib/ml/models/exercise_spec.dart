@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../core/theme/app_theme.dart';
+
 /// Form check callback signature: takes all detected joints and the active body side,
 /// and returns a warning message string or null if the form is correct.
 typedef FormCheckFn = String? Function(Map<String, dynamic> joints, String side);
@@ -26,31 +28,22 @@ extension ExerciseCategoryExtension on ExerciseCategory {
     }
   }
 
+  // Abstract icons only (no human figures), matching the app's style guide.
   IconData get icon {
     switch (this) {
       case ExerciseCategory.strength:
-        return Icons.fitness_center;
+        return Icons.fitness_center_rounded;
       case ExerciseCategory.legs:
-        return Icons.directions_walk;
+        return Icons.stairs_rounded;
       case ExerciseCategory.cardio:
-        return Icons.bolt;
+        return Icons.monitor_heart_rounded;
       case ExerciseCategory.core:
-        return Icons.shield;
+        return Icons.adjust_rounded;
     }
   }
 
-  Color get color {
-    switch (this) {
-      case ExerciseCategory.strength:
-        return const Color(0xFF00E5FF); // Neon Cyan
-      case ExerciseCategory.legs:
-        return const Color(0xFF76FF03); // Neon Green
-      case ExerciseCategory.cardio:
-        return const Color(0xFFFF5252); // Neon Red/Orange
-      case ExerciseCategory.core:
-        return const Color(0xFFFFD600); // Neon Amber
-    }
-  }
+  /// Every category uses the single brand accent so the UI stays consistent.
+  Color get color => AppColors.lime;
 }
 
 /// Dataclass defining the constraints, angles, rules, and UI metadata for an exercise.
@@ -68,13 +61,14 @@ class ExerciseSpec {
   /// For instance: ["shoulder", "elbow", "wrist"] for curls.
   final List<String> joints;
 
-  /// Angle at/above this = start position (arm straight, standing, plank)
+  /// Joint angle in the start position (arm straight, standing, plank).
   final double extended;
 
-  /// Angle at/below this = full-depth rep
+  /// Joint angle at full range. May be above or below [extended]: for a
+  /// squat it is lower, for a shoulder press or jumping jack it is higher.
   final double flexed;
 
-  /// Dipping below this but not reaching `flexed` = partial rep
+  /// Reaching past this but not [flexed] is a partial rep (not counted).
   final double partial;
 
   /// Feedback string for a partial rep
@@ -95,6 +89,22 @@ class ExerciseSpec {
   /// Optional custom form check callback: (joints, side) -> warning string or null
   final FormCheckFn? formCheck;
 
+  /// Track whichever side is moving more (for alternating curls or high
+  /// knees) instead of the side the camera sees best.
+  final bool trackBothSides;
+
+  /// With [trackBothSides]: every side's movement is its own rep (high
+  /// knees). Otherwise both sides finishing together count as one rep
+  /// (curling or pressing with both arms at once).
+  final bool countEachSide;
+
+  /// Exercise is done lying face-down (push-up, plank): reps and hold time
+  /// only count while the body is roughly horizontal.
+  final bool horizontalBody;
+
+  /// Spoken/shown when full range is reached, before returning.
+  final String depthMsg;
+
   const ExerciseSpec({
     required this.name,
     this.category = ExerciseCategory.strength,
@@ -109,5 +119,13 @@ class ExerciseSpec {
     this.setupInstruction = 'Get into starting position facing the camera',
     this.visualCue = 'Maintain controlled tempo and full range of motion',
     this.formCheck,
+    this.trackBothSides = false,
+    this.countEachSide = false,
+    this.horizontalBody = false,
+    this.depthMsg = 'Full range! Now back to start',
   });
+
+  /// +1 when the angle closes during the rep (curl, squat), -1 when it opens
+  /// (shoulder press, jumping jacks).
+  double get direction => flexed < extended ? 1.0 : -1.0;
 }

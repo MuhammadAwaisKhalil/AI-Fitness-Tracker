@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/theme/app_theme.dart';
 import '../../providers/chat_provider.dart';
 
 /// Shared conversational AI Fitness Coach widget.
@@ -53,7 +55,9 @@ class _CoachChatViewState extends State<CoachChatView> {
   }
 
   void _sendMessage(BuildContext context, String text) {
-    if (text.trim().isEmpty) return;
+    // Keep the draft if a reply is still on its way (the provider would drop it).
+    if (text.trim().isEmpty || context.read<ChatProvider>().isTyping) return;
+    HapticFeedback.lightImpact();
     _controller.clear();
     context.read<ChatProvider>().sendMessage(text);
     _scrollToBottom();
@@ -73,9 +77,6 @@ class _CoachChatViewState extends State<CoachChatView> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-    final textTheme = theme.textTheme;
     final chatProvider = context.watch<ChatProvider>();
     final messages = chatProvider.messages;
 
@@ -88,40 +89,57 @@ class _CoachChatViewState extends State<CoachChatView> {
       children: [
         if (widget.isModal) _ModalHeader(onClose: widget.onClose),
 
-        // Quick Prompt Chips
+        // Quick prompt chips
         SizedBox(
-          height: 48,
+          height: 50,
           child: ListView.builder(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
             itemCount: _quickPrompts.length,
             itemBuilder: (context, index) {
               final prompt = _quickPrompts[index];
               return Padding(
                 padding: const EdgeInsets.only(right: 8),
-                child: ActionChip(
-                  backgroundColor: colorScheme.surface,
-                  side: BorderSide(color: theme.dividerColor),
-                  label: Text(
-                    prompt,
-                    style: textTheme.labelSmall?.copyWith(
-                      color: colorScheme.primary,
+                child: GestureDetector(
+                  onTap: chatProvider.isTyping
+                      ? null
+                      : () => _sendMessage(context, prompt),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: AppColors.surface,
+                      borderRadius: BorderRadius.circular(AppRadii.pill),
+                      border: Border.all(color: AppColors.border),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.auto_awesome_rounded,
+                            size: 13, color: AppColors.lime),
+                        const SizedBox(width: 6),
+                        Text(
+                          prompt,
+                          style: const TextStyle(
+                            color: AppColors.textPrimary,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  onPressed: () => _sendMessage(context, prompt),
                 ),
               );
             },
           ),
         ),
 
-        Divider(height: 1, color: theme.dividerColor),
-
-        // Scrolling Message Bubbles
+        // Message bubbles
         Expanded(
           child: ListView.builder(
             controller: _activeScrollController,
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
             itemCount: messages.length,
             itemBuilder: (context, index) {
               return _MessageBubble(message: messages[index]);
@@ -129,38 +147,30 @@ class _CoachChatViewState extends State<CoachChatView> {
           ),
         ),
 
-        // Typing Indicator
-        if (chatProvider.isTyping)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 14,
-                  height: 14,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: colorScheme.primary,
+        // Typing indicator
+        AnimatedSize(
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOut,
+          child: chatProvider.isTyping
+              ? const Padding(
+                  padding: EdgeInsets.fromLTRB(16, 0, 16, 10),
+                  child: Row(
+                    children: [
+                      _CoachAvatar(size: 28),
+                      SizedBox(width: 10),
+                      _TypingBubble(),
+                    ],
                   ),
-                ),
-                const SizedBox(width: 10),
-                Text(
-                  'Coach is thinking...',
-                  style: textTheme.bodySmall?.copyWith(
-                    color: colorScheme.onSurface.withOpacity(0.6),
-                    fontStyle: FontStyle.italic,
-                  ),
-                ),
-              ],
-            ),
-          ),
+                )
+              : const SizedBox(width: double.infinity),
+        ),
 
-        // Bottom Input Bar
+        // Input bar
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(
-            color: colorScheme.surface,
-            border: Border(top: BorderSide(color: theme.dividerColor)),
+          padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
+          decoration: const BoxDecoration(
+            color: AppColors.background,
+            border: Border(top: BorderSide(color: AppColors.border)),
           ),
           child: SafeArea(
             top: false,
@@ -169,33 +179,79 @@ class _CoachChatViewState extends State<CoachChatView> {
                 Expanded(
                   child: TextField(
                     controller: _controller,
-                    style: textTheme.bodyMedium?.copyWith(
-                      color: colorScheme.onSurface,
+                    style: const TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 14.5,
                     ),
+                    minLines: 1,
+                    maxLines: 4,
+                    textCapitalization: TextCapitalization.sentences,
+                    textInputAction: TextInputAction.send,
                     decoration: InputDecoration(
-                      hintText: 'Ask your AI Fitness Coach...',
-                      hintStyle: textTheme.bodyMedium?.copyWith(
-                        color: colorScheme.onSurface.withOpacity(0.45),
-                      ),
-                      border: InputBorder.none,
+                      hintText: 'Ask your AI coach...',
                       contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 8,
+                        horizontal: 18,
+                        vertical: 14,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(AppRadii.pill),
+                        borderSide: const BorderSide(color: AppColors.border),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(AppRadii.pill),
+                        borderSide: const BorderSide(color: AppColors.border),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(AppRadii.pill),
+                        borderSide:
+                            const BorderSide(color: AppColors.lime, width: 1.5),
                       ),
                     ),
                     onSubmitted: (val) => _sendMessage(context, val),
                   ),
                 ),
-                IconButton(
-                  icon: Icon(
-                    Icons.send_rounded,
-                    color: chatProvider.isTyping
-                        ? colorScheme.onSurface.withOpacity(0.3)
-                        : colorScheme.primary,
-                  ),
-                  onPressed: chatProvider.isTyping
-                      ? null
-                      : () => _sendMessage(context, _controller.text),
+                const SizedBox(width: 10),
+                // Enabled only when there is text and no reply is pending.
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _controller,
+                  builder: (context, value, _) {
+                    final canSend =
+                        value.text.trim().isNotEmpty && !chatProvider.isTyping;
+                    return Semantics(
+                      button: true,
+                      enabled: canSend,
+                      label: 'Send message',
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 180),
+                        decoration: BoxDecoration(
+                          color: canSend
+                              ? AppColors.lime
+                              : AppColors.surfaceHigh,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Material(
+                          type: MaterialType.transparency,
+                          shape: const CircleBorder(),
+                          child: InkWell(
+                            customBorder: const CircleBorder(),
+                            onTap: canSend
+                                ? () => _sendMessage(context, _controller.text)
+                                : null,
+                            child: SizedBox(
+                              width: 50,
+                              height: 50,
+                              child: Icon(
+                                Icons.arrow_upward_rounded,
+                                color: canSend
+                                    ? AppColors.onLime
+                                    : AppColors.textMuted,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
                 ),
               ],
             ),
@@ -212,42 +268,39 @@ class ChatScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-    final textTheme = theme.textTheme;
-
     return Scaffold(
-      backgroundColor: theme.scaffoldBackgroundColor,
+      backgroundColor: AppColors.background,
       appBar: AppBar(
-        backgroundColor: theme.scaffoldBackgroundColor,
-        elevation: 0,
-        title: Row(
+        titleSpacing: 20,
+        title: const Row(
           children: [
-            CircleAvatar(
-              radius: 16,
-              backgroundColor: colorScheme.primary,
-              child: Icon(
-                Icons.psychology,
-                color: colorScheme.onPrimary,
-                size: 20,
-              ),
-            ),
-            const SizedBox(width: 10),
+            _CoachAvatar(size: 40),
+            SizedBox(width: 12),
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'AI Fitness Coach',
-                  style: textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
-                    color: colorScheme.onSurface,
+                  'AI Coach',
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
                   ),
                 ),
-                Text(
-                  'Context-Aware Coaching & Tools',
-                  style: textTheme.labelSmall?.copyWith(
-                    color: colorScheme.secondary,
-                  ),
+                Row(
+                  children: [
+                    _OnlineDot(),
+                    SizedBox(width: 5),
+                    Text(
+                      'Knows your workouts & meals',
+                      style: TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        letterSpacing: 0,
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -259,6 +312,44 @@ class ChatScreen extends StatelessWidget {
   }
 }
 
+class _CoachAvatar extends StatelessWidget {
+  final double size;
+  const _CoachAvatar({required this.size});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: const BoxDecoration(
+        color: AppColors.lime,
+        shape: BoxShape.circle,
+      ),
+      child: Icon(
+        Icons.auto_awesome_rounded,
+        color: AppColors.onLime,
+        size: size * 0.52,
+      ),
+    );
+  }
+}
+
+class _OnlineDot extends StatelessWidget {
+  const _OnlineDot();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 7,
+      height: 7,
+      decoration: const BoxDecoration(
+        color: AppColors.lime,
+        shape: BoxShape.circle,
+      ),
+    );
+  }
+}
+
 class _ModalHeader extends StatelessWidget {
   final VoidCallback? onClose;
 
@@ -266,47 +357,37 @@ class _ModalHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-    final textTheme = theme.textTheme;
-
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const SizedBox(height: 8),
+        const SizedBox(height: 10),
         Container(
           width: 40,
           height: 4,
           decoration: BoxDecoration(
-            color: colorScheme.onSurface.withOpacity(0.25),
+            color: AppColors.border,
             borderRadius: BorderRadius.circular(2),
           ),
         ),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          padding: const EdgeInsets.fromLTRB(16, 10, 8, 4),
           child: Row(
             children: [
-              CircleAvatar(
-                radius: 15,
-                backgroundColor: colorScheme.primary,
-                child: Icon(
-                  Icons.psychology,
-                  color: colorScheme.onPrimary,
-                  size: 18,
-                ),
-              ),
+              const _CoachAvatar(size: 34),
               const SizedBox(width: 10),
-              Expanded(
+              const Expanded(
                 child: Text(
-                  'AI Fitness Coach',
-                  style: textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
-                    color: colorScheme.onSurface,
+                  'AI Coach',
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
                   ),
                 ),
               ),
               IconButton(
-                icon: Icon(Icons.close, color: colorScheme.onSurface),
+                icon: const Icon(Icons.close_rounded,
+                    color: AppColors.textSecondary),
                 onPressed: onClose ?? () => Navigator.of(context).pop(),
               ),
             ],
@@ -324,25 +405,19 @@ class _MessageBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-    final textTheme = theme.textTheme;
-
     final Color bubbleColor = message.isUser
-        ? colorScheme.primary
+        ? AppColors.lime
         : message.isError
-            ? colorScheme.errorContainer
-            : colorScheme.surface;
+            ? AppColors.danger.withValues(alpha: 0.12)
+            : AppColors.surface;
 
     final Color textColor = message.isUser
-        ? colorScheme.onPrimary
+        ? AppColors.onLime
         : message.isError
-            ? colorScheme.onErrorContainer
-            : colorScheme.onSurface;
+            ? AppColors.danger
+            : AppColors.textPrimary;
 
-    return Align(
-      alignment: message.isUser ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
+    final bubble = Container(
         margin: const EdgeInsets.only(bottom: 12),
         constraints: BoxConstraints(
           maxWidth: MediaQuery.of(context).size.width * 0.78,
@@ -351,23 +426,327 @@ class _MessageBubble extends StatelessWidget {
         decoration: BoxDecoration(
           color: bubbleColor,
           borderRadius: BorderRadius.only(
-            topLeft: const Radius.circular(16),
-            topRight: const Radius.circular(16),
-            bottomLeft: Radius.circular(message.isUser ? 16 : 4),
-            bottomRight: Radius.circular(message.isUser ? 4 : 16),
+            topLeft: const Radius.circular(20),
+            topRight: const Radius.circular(20),
+            bottomLeft: Radius.circular(message.isUser ? 20 : 6),
+            bottomRight: Radius.circular(message.isUser ? 6 : 20),
           ),
-          border: Border.all(
-            color: message.isUser ? Colors.transparent : theme.dividerColor,
-          ),
+          border: message.isUser
+              ? null
+              : Border.all(
+                  color: message.isError
+                      ? AppColors.danger.withValues(alpha: 0.4)
+                      : AppColors.border,
+                ),
         ),
-        child: Text(
-          message.text,
-          style: textTheme.bodyMedium?.copyWith(
-            color: textColor,
-            height: 1.35,
+        // Coach replies arrive as Markdown; the user's own text and error
+        // notices are shown exactly as written.
+        child: message.isUser || message.isError
+            ? Text(
+                message.text,
+                style: TextStyle(
+                  color: textColor,
+                  fontSize: 14,
+                  height: 1.4,
+                  fontWeight:
+                      message.isUser ? FontWeight.w600 : FontWeight.w400,
+                ),
+              )
+            : _CoachMarkdown(
+                text: message.text,
+                style: TextStyle(color: textColor, fontSize: 14, height: 1.4),
+              ),
+      );
+
+    if (message.isError) {
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            bubble,
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: TextButton.icon(
+                onPressed: () => context.read<ChatProvider>().retryLast(),
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: const Text('Try again'),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Align(
+      alignment: message.isUser ? Alignment.centerRight : Alignment.centerLeft,
+      // Long-press a coach reply to copy it.
+      child: GestureDetector(
+        onLongPress: message.isUser
+            ? null
+            : () {
+                Clipboard.setData(ClipboardData(text: message.text));
+                HapticFeedback.mediumImpact();
+                ScaffoldMessenger.of(context)
+                  ..hideCurrentSnackBar()
+                  ..showSnackBar(
+                    const SnackBar(content: Text('Reply copied')),
+                  );
+              },
+        child: bubble,
+      ),
+    );
+  }
+}
+
+/// Three dots that pulse in turn while the coach is replying.
+class _TypingBubble extends StatefulWidget {
+  const _TypingBubble();
+
+  @override
+  State<_TypingBubble> createState() => _TypingBubbleState();
+}
+
+class _TypingBubbleState extends State<_TypingBubble>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1100),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label: 'Coach is typing',
+      liveRegion: true,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: const BorderRadius.only(
+            topLeft: Radius.circular(18),
+            topRight: Radius.circular(18),
+            bottomRight: Radius.circular(18),
+            bottomLeft: Radius.circular(6),
+          ),
+          border: Border.all(color: AppColors.border),
+        ),
+        child: AnimatedBuilder(
+          animation: _ctrl,
+          builder: (context, _) => Row(
+            mainAxisSize: MainAxisSize.min,
+            children: List.generate(3, (i) {
+              // Each dot peaks a third of a cycle after the previous one.
+              final t = ((_ctrl.value - i * 0.18) % 1.0);
+              final pulse = t < 0.5 ? t * 2 : (1 - t) * 2;
+              return Container(
+                margin: EdgeInsets.only(left: i == 0 ? 0 : 5),
+                width: 7,
+                height: 7,
+                decoration: BoxDecoration(
+                  color: Color.lerp(
+                    AppColors.textMuted,
+                    AppColors.lime,
+                    pulse,
+                  ),
+                  shape: BoxShape.circle,
+                ),
+              );
+            }),
           ),
         ),
       ),
     );
+  }
+}
+
+// ── Markdown formatting for coach replies ────────────────────────────────────
+//
+// Gemini answers in Markdown. This renders the parts it actually uses (bold,
+// italic, inline code, headings, bullet and numbered lists, dividers) without
+// an extra package. Anything not recognised is shown as plain text.
+
+final RegExp _headingLine = RegExp(r'^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$');
+final RegExp _dividerLine = RegExp(r'^\s*([-*_])(\s*\1){2,}\s*$');
+final RegExp _bulletLine = RegExp(r'^(\s*)[-*+•]\s+(.*)$');
+final RegExp _numberedLine = RegExp(r'^(\s*)(\d+)[.)]\s+(.*)$');
+
+/// Bold, underscore-bold, inline code, then single-star / underscore italic.
+/// Underscore italic needs non-word characters around it so names like
+/// `days_back` are left alone.
+final RegExp _inlineMarkup = RegExp(
+  r'\*\*(.+?)\*\*'
+  r'|__(.+?)__'
+  r'|`([^`]+)`'
+  r'|(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?![\w*])'
+  r'|(?<![\w_])_(?!\s)(.+?)(?<!\s)_(?![\w_])',
+);
+
+class _CoachMarkdown extends StatelessWidget {
+  final String text;
+  final TextStyle style;
+
+  const _CoachMarkdown({required this.text, required this.style});
+
+  @override
+  Widget build(BuildContext context) {
+    final blocks = <Widget>[];
+    var pendingGap = false;
+
+    void add(Widget w, {double gapBefore = 6}) {
+      if (blocks.isNotEmpty) {
+        blocks.add(SizedBox(height: pendingGap ? gapBefore + 4 : gapBefore));
+      }
+      blocks.add(w);
+      pendingGap = false;
+    }
+
+    for (final rawLine in text.trim().split('\n')) {
+      final line = rawLine.trimRight();
+      if (line.trim().isEmpty) {
+        pendingGap = true;
+        continue;
+      }
+
+      if (_dividerLine.hasMatch(line)) {
+        add(const Divider(height: 8, color: AppColors.border));
+        continue;
+      }
+
+      final heading = _headingLine.firstMatch(line);
+      if (heading != null) {
+        final level = heading.group(1)!.length;
+        add(
+          Text.rich(
+            _inline(
+              heading.group(2)!,
+              style.copyWith(
+                fontSize: level == 1 ? 17 : (level == 2 ? 16 : 15),
+                fontWeight: FontWeight.w800,
+                color: AppColors.textPrimary,
+              ),
+            ),
+          ),
+          gapBefore: 10,
+        );
+        continue;
+      }
+
+      final bullet = _bulletLine.firstMatch(line);
+      if (bullet != null) {
+        add(
+          _listItem(
+            indent: bullet.group(1)!.length,
+            marker: Padding(
+              padding: EdgeInsets.only(top: (style.fontSize ?? 14) * 0.5),
+              child: Container(
+                width: 6,
+                height: 6,
+                decoration: const BoxDecoration(
+                  color: AppColors.lime,
+                  shape: BoxShape.circle,
+                ),
+              ),
+            ),
+            body: bullet.group(2)!,
+          ),
+          gapBefore: 4,
+        );
+        continue;
+      }
+
+      final numbered = _numberedLine.firstMatch(line);
+      if (numbered != null) {
+        add(
+          _listItem(
+            indent: numbered.group(1)!.length,
+            marker: Text(
+              '${numbered.group(2)}.',
+              style: style.copyWith(
+                color: AppColors.lime,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            body: numbered.group(3)!,
+          ),
+          gapBefore: 4,
+        );
+        continue;
+      }
+
+      add(Text.rich(_inline(line.trim(), style)));
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: blocks,
+    );
+  }
+
+  Widget _listItem({
+    required int indent,
+    required Widget marker,
+    required String body,
+  }) {
+    // Two leading spaces per nesting level, capped so deep lists stay readable.
+    final level = (indent ~/ 2).clamp(0, 3);
+    return Padding(
+      padding: EdgeInsets.only(left: level * 14.0),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(width: 20, child: marker),
+          Expanded(child: Text.rich(_inline(body, style))),
+        ],
+      ),
+    );
+  }
+
+  /// Turns inline Markdown in [source] into styled spans.
+  static TextSpan _inline(String source, TextStyle base) {
+    final spans = <InlineSpan>[];
+    var last = 0;
+    for (final m in _inlineMarkup.allMatches(source)) {
+      if (m.start > last) {
+        spans.add(TextSpan(text: source.substring(last, m.start)));
+      }
+      final bold = m.group(1) ?? m.group(2);
+      final code = m.group(3);
+      final italic = m.group(4) ?? m.group(5);
+      if (bold != null) {
+        // Bold text may itself contain italic or code.
+        spans.add(_inline(
+          bold,
+          base.copyWith(
+            fontWeight: FontWeight.w700,
+            color: AppColors.textPrimary,
+          ),
+        ));
+      } else if (code != null) {
+        spans.add(TextSpan(
+          text: ' $code ',
+          style: base.copyWith(
+            color: AppColors.lime,
+            backgroundColor: AppColors.surfaceHigh,
+            fontFamily: 'monospace',
+            fontSize: (base.fontSize ?? 14) - 1,
+          ),
+        ));
+      } else if (italic != null) {
+        spans.add(_inline(italic, base.copyWith(fontStyle: FontStyle.italic)));
+      }
+      last = m.end;
+    }
+    if (last < source.length) {
+      spans.add(TextSpan(text: source.substring(last)));
+    }
+    return TextSpan(style: base, children: spans);
   }
 }

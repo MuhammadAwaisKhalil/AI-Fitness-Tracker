@@ -7,7 +7,7 @@ import re
 from datetime import date, datetime
 from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 
 class UserSignup(BaseModel):
@@ -154,6 +154,39 @@ class ScheduleExerciseItem(BaseModel):
     estimated_duration: str
 
 
+class WorkoutLogRequest(BaseModel):
+    """Request body for POST /coach/workout/log (e.g. a camera-tracked set from the app)."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    exercise_name: str = Field(..., min_length=1, max_length=255, examples=["Squat"])
+    reps: Optional[int] = Field(default=None, ge=1, le=10000, examples=[15])
+    duration_minutes: Optional[float] = Field(default=None, gt=0, le=600, examples=[0.75])
+    calories_burned: Optional[int] = Field(default=None, ge=0, le=5000, examples=[18])
+
+    @model_validator(mode="after")
+    def reps_or_duration(self) -> "WorkoutLogRequest":
+        # Mirrors the ck_workout_logs_reps_or_duration check constraint in the database.
+        if self.reps is None and self.duration_minutes is None:
+            raise ValueError("Provide reps, duration_minutes, or both.")
+        return self
+
+
+class WorkoutLogResponse(BaseModel):
+    """Response body for POST /coach/workout/log."""
+
+    id: int
+    user_id: int
+    exercise_name: str
+    reps: Optional[int]
+    duration_minutes: Optional[float]
+    calories_burned: Optional[int]
+    logged_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
 class ChatRequest(BaseModel):
     """Request body for POST /coach/chat."""
 
@@ -164,3 +197,63 @@ class ChatResponse(BaseModel):
     """Response body for POST /coach/chat."""
 
     reply: str
+
+
+class NutritionPlanRequest(BaseModel):
+    """Request body for POST /coach/nutrition/plan.
+
+    Plans are for adults only (age 18+). Profile fields are optional because
+    previously saved values from UserProfile can supply them.
+    """
+
+    age: Optional[int] = Field(default=None, ge=18, le=100, examples=[30])
+    sex: Optional[Literal["male", "female"]] = Field(default=None, examples=["male"])
+    weight_kg: Optional[float] = Field(default=None, ge=30, le=300, examples=[80.0])
+    height_cm: Optional[float] = Field(default=None, ge=120, le=230, examples=[180.0])
+    activity_level: Optional[
+        Literal["sedentary", "light", "moderate", "active", "very_active"]
+    ] = Field(default=None, examples=["moderate"])
+    goal: Literal["lose", "maintain", "gain"] = Field(
+        default="maintain", examples=["maintain"]
+    )
+    diet_preference: Optional[str] = Field(
+        default=None, max_length=100, examples=["vegetarian"]
+    )
+
+
+class NutritionMealItem(BaseModel):
+    """Structured meal suggestion returned by the Nutrition Plan LLM agent."""
+
+    meal_name: str = Field(..., min_length=1, max_length=100)
+    description: str = Field(..., min_length=1, max_length=500)
+    calories: int = Field(..., ge=0, le=4000)
+    protein_g: int = Field(..., ge=0, le=400)
+    carbs_g: int = Field(..., ge=0, le=600)
+    fat_g: int = Field(..., ge=0, le=300)
+
+
+class NutritionPlanResponse(BaseModel):
+    """Response body for GET and POST /coach/nutrition/plan."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    user_id: int
+    goal: str
+    activity_level: str
+    diet_preference: Optional[str] = None
+    age: int
+    sex: str
+    weight_kg: float
+    height_cm: float
+    bmr: int
+    tdee: int
+    calorie_target: int
+    protein_g: int
+    carbs_g: int
+    fat_g: int
+    meals: list[NutritionMealItem]
+    created_at: datetime
+    disclaimer: str = (
+        "General guidance, not medical advice; talk to a doctor or registered dietitian."
+    )

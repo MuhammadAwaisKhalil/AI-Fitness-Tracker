@@ -23,6 +23,10 @@ class CoachChatMessage {
 /// [ChatScreen] tab and the global [FloatingChatHead] modal sheet.
 class ChatProvider extends ChangeNotifier {
   ChatProvider() {
+    _addWelcome();
+  }
+
+  void _addWelcome() {
     _messages.add(
       CoachChatMessage(
         text:
@@ -31,6 +35,28 @@ class ChatProvider extends ChangeNotifier {
         timestamp: DateTime.now(),
       ),
     );
+  }
+
+  /// Clears the conversation (used on log out so the next account starts fresh).
+  void reset() {
+    _messages.clear();
+    _isTyping = false;
+    _lastError = null;
+    _addWelcome();
+    notifyListeners();
+  }
+
+  /// Re-sends the most recent user message after a failed reply.
+  Future<void> retryLast() async {
+    if (_isTyping || _messages.isEmpty || !_messages.last.isError) return;
+    final lastUser = _messages.lastWhere(
+      (m) => m.isUser,
+      orElse: () => _messages.first,
+    );
+    if (!lastUser.isUser) return;
+    _messages.removeLast(); // the error notice
+    _messages.remove(lastUser); // sendMessage adds it back
+    await sendMessage(lastUser.text);
   }
 
   final List<CoachChatMessage> _messages = [];

@@ -4,6 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.routers import coach, user
+from app.services.llm_service import warm_coach_cache
 
 
 @asynccontextmanager
@@ -11,6 +12,7 @@ async def lifespan(app: FastAPI):
     """Application startup/shutdown lifecycle."""
     print("🚀 AI Fitness Coach API starting up...")
     print("📦 Database: Neon Lakebase Postgres (psycopg2 + NullPool)")
+    await warm_coach_cache()  # chat requests keep it fresh from here on
     yield
     print("🛑 AI Fitness Coach API shutting down...")
 

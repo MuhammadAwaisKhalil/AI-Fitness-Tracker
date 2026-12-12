@@ -45,6 +45,29 @@ class AuthService {
   String? _currentEmail;
 
   bool get isLoggedIn => _currentToken != null;
+
+  /// True when a stored token exists and has not expired yet (with a minute of
+  /// margin), so the app can skip the login screen on launch. Reads the JWT's
+  /// `exp` claim only; the server still verifies the token on every request.
+  bool get hasValidSession {
+    final token = _currentToken;
+    if (token == null) return false;
+    try {
+      final parts = token.split('.');
+      if (parts.length != 3) return false;
+      final payload = jsonDecode(
+        utf8.decode(base64Url.decode(base64Url.normalize(parts[1]))),
+      ) as Map<String, dynamic>;
+      final exp = (payload['exp'] as num?)?.toInt();
+      if (exp == null) return false;
+      final expiresAt = DateTime.fromMillisecondsSinceEpoch(exp * 1000);
+      return DateTime.now().isBefore(
+        expiresAt.subtract(const Duration(minutes: 1)),
+      );
+    } catch (_) {
+      return false;
+    }
+  }
   String? get currentEmail => _currentEmail;
   String? get token => _currentToken;
 

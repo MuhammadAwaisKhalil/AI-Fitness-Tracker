@@ -76,6 +76,42 @@ class ScheduledExercise {
   }
 }
 
+/// One saved set from `GET /coach/workout/logs`.
+class WorkoutLogResult {
+  final int id;
+  final String exerciseName;
+  final int? reps;
+  final double? durationMinutes;
+  final int? caloriesBurned;
+
+  /// When the server saved it, converted to the phone's local time.
+  final DateTime loggedAt;
+
+  const WorkoutLogResult({
+    required this.id,
+    required this.exerciseName,
+    required this.reps,
+    required this.durationMinutes,
+    required this.caloriesBurned,
+    required this.loggedAt,
+  });
+
+  factory WorkoutLogResult.fromJson(Map<String, dynamic> j) => WorkoutLogResult(
+        id: (j['id'] as num).toInt(),
+        exerciseName: j['exercise_name'] as String,
+        reps: (j['reps'] as num?)?.toInt(),
+        durationMinutes: (j['duration_minutes'] as num?)?.toDouble(),
+        caloriesBurned: (j['calories_burned'] as num?)?.toInt(),
+        loggedAt: _parseServerTime(j['logged_at'] as String),
+      );
+
+  /// The server sends UTC; a timestamp without an offset is treated as UTC.
+  static DateTime _parseServerTime(String raw) {
+    final hasZone = RegExp(r'(Z|[+-]\d{2}:?\d{2})$').hasMatch(raw);
+    return DateTime.parse(hasZone ? raw : '${raw}Z').toLocal();
+  }
+}
+
 /// Response model for `POST /coach/schedule/generate`.
 class WorkoutScheduleResult {
   final int id;
@@ -112,6 +148,106 @@ class WorkoutScheduleResult {
   }
 }
 
+/// One suggested meal inside `GET` and `POST /coach/nutrition/plan`.
+class NutritionMealItem {
+  final String mealName;
+  final String description;
+  final int calories;
+  final int proteinG;
+  final int carbsG;
+  final int fatG;
+
+  const NutritionMealItem({
+    required this.mealName,
+    required this.description,
+    required this.calories,
+    required this.proteinG,
+    required this.carbsG,
+    required this.fatG,
+  });
+
+  factory NutritionMealItem.fromJson(Map<String, dynamic> json) {
+    return NutritionMealItem(
+      mealName: (json['meal_name'] ?? 'Meal') as String,
+      description: (json['description'] ?? '') as String,
+      calories: (json['calories'] as num?)?.toInt() ?? 0,
+      proteinG: (json['protein_g'] as num?)?.toInt() ?? 0,
+      carbsG: (json['carbs_g'] as num?)?.toInt() ?? 0,
+      fatG: (json['fat_g'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+/// Response model for `GET` and `POST /coach/nutrition/plan`.
+class NutritionPlanResult {
+  final int id;
+  final int userId;
+  final String goal;
+  final String activityLevel;
+  final String? dietPreference;
+  final int age;
+  final String sex;
+  final double weightKg;
+  final double heightCm;
+  final int bmr;
+  final int tdee;
+  final int calorieTarget;
+  final int proteinG;
+  final int carbsG;
+  final int fatG;
+  final List<NutritionMealItem> meals;
+  final DateTime createdAt;
+  final String disclaimer;
+
+  const NutritionPlanResult({
+    required this.id,
+    required this.userId,
+    required this.goal,
+    required this.activityLevel,
+    required this.dietPreference,
+    required this.age,
+    required this.sex,
+    required this.weightKg,
+    required this.heightCm,
+    required this.bmr,
+    required this.tdee,
+    required this.calorieTarget,
+    required this.proteinG,
+    required this.carbsG,
+    required this.fatG,
+    required this.meals,
+    required this.createdAt,
+    required this.disclaimer,
+  });
+
+  factory NutritionPlanResult.fromJson(Map<String, dynamic> json) {
+    final rawMeals = (json['meals'] as List<dynamic>? ?? []);
+    return NutritionPlanResult(
+      id: (json['id'] as num).toInt(),
+      userId: (json['user_id'] as num).toInt(),
+      goal: json['goal'] as String,
+      activityLevel: json['activity_level'] as String,
+      dietPreference: json['diet_preference'] as String?,
+      age: (json['age'] as num).toInt(),
+      sex: json['sex'] as String,
+      weightKg: (json['weight_kg'] as num).toDouble(),
+      heightCm: (json['height_cm'] as num).toDouble(),
+      bmr: (json['bmr'] as num).toInt(),
+      tdee: (json['tdee'] as num).toInt(),
+      calorieTarget: (json['calorie_target'] as num).toInt(),
+      proteinG: (json['protein_g'] as num).toInt(),
+      carbsG: (json['carbs_g'] as num).toInt(),
+      fatG: (json['fat_g'] as num).toInt(),
+      meals: rawMeals
+          .map((e) => NutritionMealItem.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      createdAt: WorkoutLogResult._parseServerTime(json['created_at'] as String),
+      disclaimer: (json['disclaimer'] as String?) ??
+          'General guidance, not medical advice; talk to a doctor or registered dietitian.',
+    );
+  }
+}
+
 /// Central HTTP service communicating with the FastAPI AI Coach backend.
 ///
 /// Automatically attaches the authenticated user's JWT from [AuthService]
@@ -121,6 +257,12 @@ class ApiService {
   ApiService._();
 
   static const Duration _timeout = Duration(seconds: 20);
+
+  /// AI endpoints can need several Gemini calls (tool use, backup model).
+  /// The server gives up after 45 s (LLM_DEADLINE_SECONDS in llm_service.py)
+  /// and saves nothing in that case, so this must stay above 45 s: the app
+  /// then always hears the server's real answer instead of timing out first.
+  static const Duration _aiTimeout = Duration(seconds: 60);
 
   Future<Map<String, String>> _authHeaders() async {
     final token = AuthService.instance.token ?? await TokenStorage.getToken();
@@ -178,7 +320,7 @@ class ApiService {
               'item_type': itemType,
             }),
           )
-          .timeout(_timeout);
+          .timeout(_aiTimeout);
 
       if (response.statusCode == 201 || response.statusCode == 200) {
         return NutritionLogResult.fromJson(
@@ -199,16 +341,216 @@ class ApiService {
     }
   }
 
+  /// `GET /coach/nutrition/plan` — returns `null` when no plan exists yet (404).
+  Future<NutritionPlanResult?> fetchNutritionPlan() async {
+    try {
+      final headers = await _authHeaders();
+      final response = await http
+          .get(Uri.parse(ApiConfig.nutritionPlanUrl), headers: headers)
+          .timeout(_timeout);
+
+      if (response.statusCode == 200) {
+        return NutritionPlanResult.fromJson(
+          jsonDecode(response.body) as Map<String, dynamic>,
+        );
+      }
+      if (response.statusCode == 404) {
+        return null;
+      }
+
+      throw ApiException(
+        response.statusCode,
+        _extractErrorMessage(response, 'Could not load your nutrition plan.'),
+      );
+    } on ApiException {
+      rethrow;
+    } on TimeoutException {
+      throw const ApiException(408, 'Request timed out. Check your connection.');
+    } catch (e) {
+      throw ApiException(500, 'Network error: $e');
+    }
+  }
+
+  /// `POST /coach/nutrition/plan`
+  Future<NutritionPlanResult> generateNutritionPlan({
+    int? age,
+    String? sex,
+    double? weightKg,
+    double? heightCm,
+    String? activityLevel,
+    String goal = 'maintain',
+    String? dietPreference,
+  }) async {
+    try {
+      final headers = await _authHeaders();
+      final payload = <String, dynamic>{
+        if (age != null) 'age': age,
+        if (sex != null) 'sex': sex,
+        if (weightKg != null) 'weight_kg': weightKg,
+        if (heightCm != null) 'height_cm': heightCm,
+        if (activityLevel != null) 'activity_level': activityLevel,
+        'goal': goal,
+        if (dietPreference != null && dietPreference.trim().isNotEmpty)
+          'diet_preference': dietPreference.trim(),
+      };
+
+      final response = await http
+          .post(
+            Uri.parse(ApiConfig.nutritionPlanUrl),
+            headers: headers,
+            body: jsonEncode(payload),
+          )
+          .timeout(_aiTimeout);
+
+      if (response.statusCode == 201 || response.statusCode == 200) {
+        return NutritionPlanResult.fromJson(
+          jsonDecode(response.body) as Map<String, dynamic>,
+        );
+      }
+
+      throw ApiException(
+        response.statusCode,
+        _extractErrorMessage(response, 'Failed to generate nutrition plan.'),
+      );
+    } on ApiException {
+      rethrow;
+    } on TimeoutException {
+      throw const ApiException(408, 'Request timed out. Check your connection.');
+    } catch (e) {
+      throw ApiException(500, 'Network error: $e');
+    }
+  }
+
+  /// `POST /coach/workout/log`
+  ///
+  /// Saves a finished camera-tracked set on the server so the AI Coach can
+  /// see it in the user's workout history. Returns the server-side id.
+  Future<int> logWorkout({
+    required String exerciseName,
+    required int totalReps,
+    required int durationSeconds,
+    required double caloriesBurned,
+  }) async {
+    final payload = <String, dynamic>{
+      'exercise_name': exerciseName,
+      if (totalReps > 0) 'reps': totalReps,
+      if (durationSeconds > 0) 'duration_minutes': durationSeconds / 60.0,
+      'calories_burned': caloriesBurned.round().clamp(0, 5000),
+    };
+    if (!payload.containsKey('reps') &&
+        !payload.containsKey('duration_minutes')) {
+      throw const ApiException(400, 'This set has no reps or duration to save.');
+    }
+
+    try {
+      final headers = await _authHeaders();
+      final response = await http
+          .post(
+            Uri.parse(ApiConfig.workoutLogUrl),
+            headers: headers,
+            body: jsonEncode(payload),
+          )
+          .timeout(_timeout);
+
+      if (response.statusCode == 201 || response.statusCode == 200) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        return (data['id'] as num).toInt();
+      }
+
+      throw ApiException(
+        response.statusCode,
+        _extractErrorMessage(response, 'Failed to save workout.'),
+      );
+    } on ApiException {
+      rethrow;
+    } on TimeoutException {
+      throw const ApiException(408, 'Request timed out. Check your connection.');
+    } catch (e) {
+      throw ApiException(500, 'Network error: $e');
+    }
+  }
+
+  static String _isoDate(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-'
+      '${d.month.toString().padLeft(2, '0')}-'
+      '${d.day.toString().padLeft(2, '0')}';
+
+  /// `GET /coach/schedules` — saved plans between [start] and [end], oldest
+  /// date first (several plans for one date come in creation order).
+  Future<List<WorkoutScheduleResult>> fetchSchedules({
+    required DateTime start,
+    required DateTime end,
+  }) async {
+    try {
+      final headers = await _authHeaders();
+      final uri = Uri.parse(ApiConfig.schedulesUrl).replace(
+        queryParameters: {'start': _isoDate(start), 'end': _isoDate(end)},
+      );
+      final response =
+          await http.get(uri, headers: headers).timeout(_timeout);
+
+      if (response.statusCode == 200) {
+        final list = jsonDecode(response.body) as List<dynamic>;
+        return list
+            .map((e) =>
+                WorkoutScheduleResult.fromJson(e as Map<String, dynamic>))
+            .toList();
+      }
+      throw ApiException(
+        response.statusCode,
+        _extractErrorMessage(response, 'Could not load your workout plans.'),
+      );
+    } on ApiException {
+      rethrow;
+    } on TimeoutException {
+      throw const ApiException(408, 'Request timed out. Check your connection.');
+    } catch (e) {
+      throw ApiException(500, 'Network error: $e');
+    }
+  }
+
+  /// `GET /coach/workout/logs`: the user's saved sets, newest first.
+  Future<List<WorkoutLogResult>> fetchWorkoutLogs({int days = 60}) async {
+    try {
+      final headers = await _authHeaders();
+      final uri = Uri.parse(ApiConfig.workoutLogsUrl)
+          .replace(queryParameters: {'days': '$days'});
+      final response =
+          await http.get(uri, headers: headers).timeout(_timeout);
+
+      if (response.statusCode == 200) {
+        final list = jsonDecode(response.body) as List<dynamic>;
+        return list
+            .map((e) => WorkoutLogResult.fromJson(e as Map<String, dynamic>))
+            .toList();
+      }
+      throw ApiException(
+        response.statusCode,
+        _extractErrorMessage(response, 'Could not load your workouts.'),
+      );
+    } on ApiException {
+      rethrow;
+    } on TimeoutException {
+      throw const ApiException(408, 'Request timed out. Check your connection.');
+    } catch (e) {
+      throw ApiException(500, 'Network error: $e');
+    }
+  }
+
   /// `POST /coach/schedule/generate`
   Future<WorkoutScheduleResult> generateSchedule({
     required String timeSlot,
     required String intensityLevel,
     required bool equipment,
     String? medicalDisability,
+    DateTime? scheduledDate,
   }) async {
     try {
       final headers = await _authHeaders();
       final payload = <String, dynamic>{
+        // The server defaults to its UTC date; send the phone's own day so a
+        // plan made after local midnight lands on the right day.
+        'scheduled_date': _isoDate(scheduledDate ?? DateTime.now()),
         'time_slot': timeSlot,
         'intensity_level': intensityLevel,
         'equipment': equipment,
@@ -222,7 +564,7 @@ class ApiService {
             headers: headers,
             body: jsonEncode(payload),
           )
-          .timeout(_timeout);
+          .timeout(_aiTimeout);
 
       if (response.statusCode == 201 || response.statusCode == 200) {
         return WorkoutScheduleResult.fromJson(
@@ -253,7 +595,7 @@ class ApiService {
             headers: headers,
             body: jsonEncode({'message': message}),
           )
-          .timeout(_timeout);
+          .timeout(_aiTimeout);
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
