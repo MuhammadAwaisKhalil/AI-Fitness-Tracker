@@ -406,9 +406,10 @@ class FeedbackBanner extends StatelessWidget {
         decoration: BoxDecoration(
           color: bg,
           borderRadius: BorderRadius.circular(18),
-          boxShadow: [
-            BoxShadow(color: bg.withValues(alpha: 0.35), blurRadius: 18),
-          ],
+          border: Border.all(
+            color: Colors.white.withValues(alpha: 0.14),
+            width: 1,
+          ),
         ),
         child: Row(
           children: [

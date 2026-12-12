@@ -107,7 +107,8 @@ class GestureService {
   static const Duration holdDuration = Duration(milliseconds: 2500);
   static const Duration cooldownDuration = Duration(seconds: 3);
   static const double maxWristSpeed = 0.035;
-  static const int frameThrottleInterval = 3;
+  static const double maxWristSpeedPerSecond = maxWristSpeed * 30.0;
+  static const int frameThrottleInterval = 6;
   static const Duration _toastDuration = Duration(milliseconds: 1500);
 
   static const List<String> _defaultLabels = [
@@ -143,6 +144,7 @@ class GestureService {
   DateTime? _cooldownUntil;
   double? _prevWristX;
   double? _prevWristY;
+  DateTime? _prevWristAt;
   Timer? _toastTimer;
 
   GestureService({
@@ -187,20 +189,11 @@ class GestureService {
         debugName: 'GestureTFLiteIsolate',
       );
 
-      HandLandmarkerPlugin plugin;
-      try {
-        plugin = HandLandmarkerPlugin.create(
-          numHands: 1,
-          minHandDetectionConfidence: 0.6,
-          delegate: HandLandmarkerDelegate.gpu,
-        );
-      } catch (_) {
-        plugin = HandLandmarkerPlugin.create(
-          numHands: 1,
-          minHandDetectionConfidence: 0.6,
-          delegate: HandLandmarkerDelegate.cpu,
-        );
-      }
+      final plugin = HandLandmarkerPlugin.create(
+        numHands: 1,
+        minHandDetectionConfidence: 0.6,
+        delegate: HandLandmarkerDelegate.cpu,
+      );
       _handLandmarker = plugin;
 
       _landmarkSub = plugin.landmarkStream.listen(
@@ -218,25 +211,31 @@ class GestureService {
     }
   }
 
-  /// Processes every 3rd camera frame without blocking BlazePose.
-  void processFrame(CameraImage image, int sensorOrientation) {
-    if (_disposed || !_isAvailable || _handLandmarker == null) return;
+  /// Processes every 6th camera frame using CPU MediaPipe hand detection.
+  ///
+  /// Returns `true` when this frame was claimed for hand detection so callers
+  /// can schedule BlazePose and hand tracking mutually exclusively.
+  bool processFrame(CameraImage image, int sensorOrientation) {
+    if (_disposed || !_isAvailable || _handLandmarker == null) return false;
 
     _frameCounter++;
-    if (_frameCounter % frameThrottleInterval != 0) return;
-    if (_isProcessingHand) return;
+    if (_frameCounter % frameThrottleInterval != 0) return false;
+    if (_isProcessingHand) return false;
 
     _isProcessingHand = true;
+    var dispatched = false;
     try {
       final yuvImage = _asThreePlaneYuv(image);
       if (yuvImage != null) {
         _handLandmarker!.processFrame(yuvImage, sensorOrientation);
+        dispatched = true;
       }
     } catch (e) {
       debugPrint('GestureService processFrame error: $e');
     } finally {
       _isProcessingHand = false;
     }
+    return dispatched;
   }
 
   /// Adapts single-plane/two-plane NV21 frames (used by ML Kit Pose Detection)
@@ -341,16 +340,23 @@ class GestureService {
     try {
       final handLms = hands.first.landmarks;
       final wrist = handLms[0];
+      final now = DateTime.now();
 
-      // Stillness check on wrist (landmark 0)
-      double wristSpeed = 0.0;
-      if (_prevWristX != null && _prevWristY != null) {
+      // Time-normalized stillness check on wrist (landmark 0) so throttled
+      // frame intervals (~5 FPS at 6-frame throttling) don't cause false resets.
+      double wristSpeedPerSec = 0.0;
+      if (_prevWristX != null && _prevWristY != null && _prevWristAt != null) {
         final dx = wrist.x - _prevWristX!;
         final dy = wrist.y - _prevWristY!;
-        wristSpeed = math.sqrt(dx * dx + dy * dy);
+        final displacement = math.sqrt(dx * dx + dy * dy);
+        final dtSeconds =
+            (now.difference(_prevWristAt!).inMilliseconds / 1000.0)
+                .clamp(0.016, 0.5);
+        wristSpeedPerSec = displacement / dtSeconds;
       }
       _prevWristX = wrist.x;
       _prevWristY = wrist.y;
+      _prevWristAt = now;
 
       final features = normalizeLandmarks(handLms);
       final input = [features.toList(growable: false)];
@@ -360,7 +366,7 @@ class GestureService {
       await _isolateInterpreter!.run(input, output);
       if (_disposed) return;
 
-      _evaluateClassification(output[0], wristSpeed);
+      _evaluateClassification(output[0], wristSpeedPerSec, now);
     } catch (e) {
       debugPrint('GestureService inference error: $e');
       _resetTracking(clearWrist: false);
@@ -369,20 +375,22 @@ class GestureService {
     }
   }
 
-  void _evaluateClassification(List<double> probs, double wristSpeed) {
+  void _evaluateClassification(
+    List<double> probs,
+    double wristSpeedPerSec,
+    DateTime now,
+  ) {
     if (probs.length < 2 || probs.length != _labels.length) {
       _resetTracking(clearWrist: false);
       return;
     }
-
-    final now = DateTime.now();
 
     if (_cooldownUntil != null && now.isBefore(_cooldownUntil!)) {
       _resetHold();
       return;
     }
 
-    if (wristSpeed > maxWristSpeed) {
+    if (wristSpeedPerSec > maxWristSpeedPerSecond) {
       _resetHold();
       return;
     }
@@ -519,6 +527,7 @@ class GestureService {
     if (clearWrist) {
       _prevWristX = null;
       _prevWristY = null;
+      _prevWristAt = null;
     }
     _resetHold();
   }

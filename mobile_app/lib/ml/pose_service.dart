@@ -91,7 +91,7 @@ class PoseService {
           mappedJoints[jointName] = {
             'x': landmark.x.toInt(),
             'y': landmark.y.toInt(),
-            'visibility': double.parse(landmark.likelihood.toStringAsFixed(3)),
+            'visibility': (landmark.likelihood * 1000.0).roundToDouble() / 1000.0,
           };
         }
       }
@@ -116,7 +116,7 @@ class PoseService {
         mappedJoints['chest'] = {
           'x': ((lsX + rsX) / 2).toInt(),
           'y': ((lsY + rsY) / 2).toInt(),
-          'visibility': double.parse(chestVis.toStringAsFixed(3)),
+          'visibility': (chestVis * 1000.0).roundToDouble() / 1000.0,
         };
       }
     }

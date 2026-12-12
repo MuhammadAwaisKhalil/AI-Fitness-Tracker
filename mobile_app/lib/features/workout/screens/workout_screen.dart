@@ -83,6 +83,17 @@ class _WorkoutScreenState extends State<WorkoutScreen>
 
   final PoseSmoother _smoother = PoseSmoother();
   PoseView _pose = PoseView.empty;
+  final ValueNotifier<_PoseFrameState> _poseFrameNotifier =
+      ValueNotifier<_PoseFrameState>(const _PoseFrameState());
+  int _lastReps = 0;
+
+  void _publishPoseFrame([PoseView? nextPose]) {
+    if (nextPose != null) _pose = nextPose;
+    _poseFrameNotifier.value = _PoseFrameState(
+      pose: _pose,
+      frameSeq: _poseFrameNotifier.value.frameSeq + 1,
+    );
+  }
 
   bool get _isFrontCamera =>
       _cameraController?.description.lensDirection == CameraLensDirection.front;
@@ -164,10 +175,8 @@ class _WorkoutScreenState extends State<WorkoutScreen>
     if (!mounted) return;
 
     if (to == WorkoutState.paused) {
-      setState(() {
-        _pose = PoseView.empty;
-        _smoother.reset();
-      });
+      _smoother.reset();
+      _publishPoseFrame(PoseView.empty);
     }
 
     if (event == WorkoutEvent.nextExercise ||
@@ -179,8 +188,9 @@ class _WorkoutScreenState extends State<WorkoutScreen>
           _selectedExerciseKey = exerciseKey;
           _repCounter.switchExercise(spec);
           _showSetupTips = true;
-          _pose = PoseView.empty;
+          _lastReps = 0;
           _smoother.reset();
+          _publishPoseFrame(PoseView.empty);
         });
       }
     }
@@ -256,6 +266,7 @@ class _WorkoutScreenState extends State<WorkoutScreen>
     _isCameraInitialized = false;
 
     _disposeController(ctrl);
+    _poseFrameNotifier.dispose();
     _gestureService.dispose();
     _stateMachine.dispose();
     _poseService.dispose();
@@ -378,12 +389,17 @@ class _WorkoutScreenState extends State<WorkoutScreen>
       CameraImage image, CameraController capturedCtrl) async {
     if (!identical(capturedCtrl, _cameraController)) return;
 
+    var handledByGesture = false;
     try {
-      _gestureService.processFrame(
+      handledByGesture = _gestureService.processFrame(
         image,
         capturedCtrl.description.sensorOrientation,
       );
     } catch (_) {}
+
+    // Mutually exclusive frame scheduling: if MediaPipe HandLandmarker ran on
+    // this frame (every 6th frame), skip BlazePose for this frame.
+    if (handledByGesture) return;
 
     // Skip pose detection and rep/form feedback while paused so no skeleton
     // or form recommendations are generated.
@@ -402,21 +418,34 @@ class _WorkoutScreenState extends State<WorkoutScreen>
     if (!mounted || !identical(capturedCtrl, _cameraController)) return;
     if (!_stateMachine.isPlaying) return;
 
-    setState(() {
-      final upright = uprightImageSize(
-        rawSize: Size(image.width.toDouble(), image.height.toDouble()),
-        sensorOrientation: capturedCtrl.description.sensorOrientation,
-        isAndroid: Platform.isAndroid,
-      );
-      _pose = _smoother.update(result.joints, upright);
-      _repCounter.update(result.joints);
-      if (_repCounter.stage != 'waiting') _showSetupTips = false;
-    });
+    final upright = uprightImageSize(
+      rawSize: Size(image.width.toDouble(), image.height.toDouble()),
+      sensorOrientation: capturedCtrl.description.sensorOrientation,
+      isAndroid: Platform.isAndroid,
+    );
+    _pose = _smoother.update(result.joints, upright);
+    _repCounter.update(result.joints);
+    _publishPoseFrame();
+
+    // Rebuild full WorkoutScreen only on infrequent state transitions
+    // (setup card dismissal or rep count change for WorkoutBottomBar), never per frame.
+    final hideSetupTips = _showSetupTips && _repCounter.stage != 'waiting';
+    final repsChanged = _repCounter.reps != _lastReps;
+    if (hideSetupTips || repsChanged) {
+      setState(() {
+        if (hideSetupTips) _showSetupTips = false;
+        _lastReps = _repCounter.reps;
+      });
+    }
   }
 
   void _onReset() {
     HapticFeedback.lightImpact();
-    setState(() => _repCounter.reset());
+    setState(() {
+      _repCounter.reset();
+      _lastReps = 0;
+    });
+    _publishPoseFrame();
   }
 
   void _onToggleMinimize() {
@@ -449,7 +478,9 @@ class _WorkoutScreenState extends State<WorkoutScreen>
         onSaved: () {
           setState(() {
             _repCounter.reset();
+            _lastReps = 0;
           });
+          _publishPoseFrame();
         },
       ),
     ).then((_) {
@@ -511,6 +542,7 @@ class _WorkoutScreenState extends State<WorkoutScreen>
       _smoother.reset();
       _isProcessingFrame = false;
     });
+    _publishPoseFrame();
 
     final oldCtrl = _cameraController;
     _cameraController = null;
@@ -651,13 +683,16 @@ class _WorkoutScreenState extends State<WorkoutScreen>
                     controller: ctrl,
                     flipPreview: _flipPreview,
                     overlay: (_showSkeleton && isActive)
-                        ? (visible) => CustomPaint(
-                              painter: SkeletonPainter(
-                                pose: _pose,
-                                mirror: _isMirrored,
-                                chain: _repCounter.trackedChain,
-                                angle: _repCounter.angle,
-                                visible: visible,
+                        ? (visible) => ValueListenableBuilder<_PoseFrameState>(
+                              valueListenable: _poseFrameNotifier,
+                              builder: (context, frameState, _) => CustomPaint(
+                                painter: SkeletonPainter(
+                                  pose: frameState.pose,
+                                  mirror: _isMirrored,
+                                  chain: _repCounter.trackedChain,
+                                  angle: _repCounter.angle,
+                                  visible: visible,
+                                ),
                               ),
                             )
                         : null,
@@ -698,21 +733,36 @@ class _WorkoutScreenState extends State<WorkoutScreen>
                   Positioned(
                     top: pad.top + 68,
                     left: 12,
-                    child: RepPanel(counter: _repCounter),
+                    child: ValueListenableBuilder<_PoseFrameState>(
+                      valueListenable: _poseFrameNotifier,
+                      builder: (context, _, __) =>
+                          RepPanel(counter: _repCounter),
+                    ),
                   ),
                   if (!isPaused) ...[
                     Positioned(
                       top: pad.top + 68,
                       right: 12,
-                      child: FormRing(counter: _repCounter),
-                    ),
-                    if (!spec.isHoldBased || _repCounter.angle != null)
-                      Positioned(
-                        top: pad.top + 160,
-                        right: 30,
-                        height: compact ? 150 : 200,
-                        child: RangeGauge(counter: _repCounter),
+                      child: ValueListenableBuilder<_PoseFrameState>(
+                        valueListenable: _poseFrameNotifier,
+                        builder: (context, _, __) =>
+                            FormRing(counter: _repCounter),
                       ),
+                    ),
+                    Positioned(
+                      top: pad.top + 160,
+                      right: 30,
+                      height: compact ? 150 : 200,
+                      child: ValueListenableBuilder<_PoseFrameState>(
+                        valueListenable: _poseFrameNotifier,
+                        builder: (context, _, __) {
+                          if (spec.isHoldBased && _repCounter.angle == null) {
+                            return const SizedBox.shrink();
+                          }
+                          return RangeGauge(counter: _repCounter);
+                        },
+                      ),
+                    ),
                     if (_showSetupTips && !_isCountingDown)
                       Positioned(
                         left: 12,
@@ -747,13 +797,16 @@ class _WorkoutScreenState extends State<WorkoutScreen>
                     bottom: _mocapExpanded
                         ? pad.bottom + 12
                         : pad.bottom + (compact ? 150 : 166),
-                    child: MocapView(
-                      pose: _pose,
-                      counter: _repCounter,
-                      mirror: _isMirrored,
-                      expanded: _mocapExpanded,
-                      onToggleExpand: _toggleMocapExpanded,
-                      onHide: () => setState(() => _showMocap = false),
+                    child: ValueListenableBuilder<_PoseFrameState>(
+                      valueListenable: _poseFrameNotifier,
+                      builder: (context, frameState, _) => MocapView(
+                        pose: frameState.pose,
+                        counter: _repCounter,
+                        mirror: _isMirrored,
+                        expanded: _mocapExpanded,
+                        onToggleExpand: _toggleMocapExpanded,
+                        onHide: () => setState(() => _showMocap = false),
+                      ),
                     ),
                   ),
 
@@ -767,7 +820,11 @@ class _WorkoutScreenState extends State<WorkoutScreen>
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         if (!isPaused) ...[
-                          FeedbackBanner(counter: _repCounter),
+                          ValueListenableBuilder<_PoseFrameState>(
+                            valueListenable: _poseFrameNotifier,
+                            builder: (context, _, __) =>
+                                FeedbackBanner(counter: _repCounter),
+                          ),
                           const SizedBox(height: 10),
                         ],
                         WorkoutBottomBar(
@@ -792,9 +849,12 @@ class _WorkoutScreenState extends State<WorkoutScreen>
                     left: 0,
                     right: 0,
                     child: Center(
-                      child: FocusPill(
-                        counter: _repCounter,
-                        onExit: _onToggleMinimize,
+                      child: ValueListenableBuilder<_PoseFrameState>(
+                        valueListenable: _poseFrameNotifier,
+                        builder: (context, _, __) => FocusPill(
+                          counter: _repCounter,
+                          onExit: _onToggleMinimize,
+                        ),
                       ),
                     ),
                   ),
@@ -803,7 +863,11 @@ class _WorkoutScreenState extends State<WorkoutScreen>
                       left: 12,
                       right: 12,
                       bottom: pad.bottom + 14,
-                      child: FeedbackBanner(counter: _repCounter),
+                      child: ValueListenableBuilder<_PoseFrameState>(
+                        valueListenable: _poseFrameNotifier,
+                        builder: (context, _, __) =>
+                            FeedbackBanner(counter: _repCounter),
+                      ),
                     ),
                 ],
 
@@ -1127,4 +1191,14 @@ class _EdgeShade extends StatelessWidget {
       ),
     );
   }
+}
+
+class _PoseFrameState {
+  final PoseView pose;
+  final int frameSeq;
+
+  const _PoseFrameState({
+    this.pose = PoseView.empty,
+    this.frameSeq = 0,
+  });
 }
