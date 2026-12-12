@@ -8,11 +8,14 @@ import '../../../core/theme/ui_kit.dart';
 import '../../../core/utils/voice_coach.dart';
 import 'package:flutter/services.dart';
 
+import '../../../core/storage/local_database.dart';
 import '../../../core/utils/camera_utils.dart';
 import '../../../ml/form_rules.dart';
+import '../../../ml/gesture_service.dart';
 import '../../../ml/models/exercise_spec.dart';
 import '../../../ml/pose_service.dart';
 import '../../../ml/rep_counter.dart';
+import '../workout_state_machine.dart';
 import '../widgets/control_buttons.dart';
 import '../widgets/hud_overlay.dart';
 import '../widgets/movement_simulation_box.dart';
@@ -45,6 +48,8 @@ class _WorkoutScreenState extends State<WorkoutScreen>
   late PoseService _poseService;
   late RepCounter _repCounter;
   late String _selectedExerciseKey;
+  late final WorkoutStateMachine _stateMachine;
+  late final GestureService _gestureService;
 
   bool _isCameraInitialized = false;
   bool _isProcessingFrame = false;
@@ -94,6 +99,16 @@ class _WorkoutScreenState extends State<WorkoutScreen>
     _selectedExerciseKey = widget.initialExerciseKey;
     _poseService = PoseService();
     _repCounter = RepCounter(exercises[_selectedExerciseKey] ?? exercises['1']!);
+    _stateMachine = WorkoutStateMachine(
+      exerciseKeys: exercises.keys.toList(),
+      initialExerciseKey: _selectedExerciseKey,
+      onTransition: _handleFsmTransition,
+    );
+    _gestureService = GestureService(
+      stateMachine: _stateMachine,
+      exerciseNameResolver: (key) => exercises[key]?.name ?? key,
+    );
+    unawaited(_gestureService.init());
     VoiceCoach.instance.init(); // loads the on/off setting, warms up speech
     // Opening the camera blocks the platform thread for a moment; doing it
     // while the page slides in made the transition freeze. Wait for it.
@@ -133,13 +148,76 @@ class _WorkoutScreenState extends State<WorkoutScreen>
         setState(() => _countdownSeconds--);
         VoiceCoach.instance.onCountdown(_countdownSeconds);
       } else {
-        VoiceCoach.instance.onStart(
-          exercises[_selectedExerciseKey]?.name ?? 'your set',
-        );
         timer.cancel();
         setState(() => _isCountingDown = false);
+        _stateMachine.play();
       }
     });
+  }
+
+  void _handleFsmTransition(
+    WorkoutState from,
+    WorkoutState to,
+    WorkoutEvent event,
+    String exerciseKey,
+  ) {
+    if (!mounted) return;
+
+    if (to == WorkoutState.paused) {
+      setState(() {
+        _pose = PoseView.empty;
+        _smoother.reset();
+      });
+    }
+
+    if (event == WorkoutEvent.nextExercise ||
+        event == WorkoutEvent.previousExercise) {
+      final spec = exercises[exerciseKey];
+      if (spec != null) {
+        _saveCurrentProgressBeforeSwitch();
+        setState(() {
+          _selectedExerciseKey = exerciseKey;
+          _repCounter.switchExercise(spec);
+          _showSetupTips = true;
+          _pose = PoseView.empty;
+          _smoother.reset();
+        });
+      }
+    }
+
+    VoiceCoach.instance.onWorkoutTransition(
+      from: from,
+      to: to,
+      event: event,
+      exerciseName: exercises[exerciseKey]?.name,
+    );
+  }
+
+  void _saveCurrentProgressBeforeSwitch() {
+    final prevReps = _repCounter.reps;
+    final prevDuration = _repCounter.durationSeconds;
+    if (prevReps <= 0 && prevDuration < 5) return;
+
+    final prevSpec = _repCounter.spec;
+    final session = WorkoutSession(
+      id: DateTime.now().millisecondsSinceEpoch.toString(),
+      exerciseName: prevSpec.name,
+      totalReps: prevReps,
+      goodReps: _repCounter.goodReps,
+      partialReps: _repCounter.partialReps,
+      durationSeconds: prevDuration,
+      formScore: _repCounter.formScore,
+      caloriesBurned: _repCounter.caloriesBurned,
+      timestamp: DateTime.now(),
+      summaryFeedback: prevReps > 0
+          ? 'Auto-saved $prevReps ${prevSpec.isHoldBased ? "seconds" : "reps"} on exercise switch.'
+          : 'Auto-saved ${prevDuration}s set on exercise switch.',
+    );
+    unawaited(LocalDatabase.instance.saveSession(session));
+
+    final unit = prevSpec.isHoldBased ? 's' : (prevReps == 1 ? ' rep' : ' reps');
+    final summary = prevReps > 0 ? '$prevReps$unit' : '${prevDuration}s';
+    _toast('Saved ${prevSpec.name} ($summary)');
   }
 
   void _toggleMirror() {
@@ -178,6 +256,8 @@ class _WorkoutScreenState extends State<WorkoutScreen>
     _isCameraInitialized = false;
 
     _disposeController(ctrl);
+    _gestureService.dispose();
+    _stateMachine.dispose();
     _poseService.dispose();
     super.dispose();
   }
@@ -298,6 +378,17 @@ class _WorkoutScreenState extends State<WorkoutScreen>
       CameraImage image, CameraController capturedCtrl) async {
     if (!identical(capturedCtrl, _cameraController)) return;
 
+    try {
+      _gestureService.processFrame(
+        image,
+        capturedCtrl.description.sensorOrientation,
+      );
+    } catch (_) {}
+
+    // Skip pose detection and rep/form feedback while paused so no skeleton
+    // or form recommendations are generated.
+    if (!_stateMachine.isPlaying) return;
+
     final inputImage = CameraUtils.inputImageFromCameraImage(
       image: image,
       camera: capturedCtrl.description,
@@ -309,6 +400,7 @@ class _WorkoutScreenState extends State<WorkoutScreen>
     final result = await _poseService.processImage(inputImage);
 
     if (!mounted || !identical(capturedCtrl, _cameraController)) return;
+    if (!_stateMachine.isPlaying) return;
 
     setState(() {
       final upright = uprightImageSize(
@@ -320,19 +412,6 @@ class _WorkoutScreenState extends State<WorkoutScreen>
       _repCounter.update(result.joints);
       if (_repCounter.stage != 'waiting') _showSetupTips = false;
     });
-  }
-
-  void _onExerciseChanged(String key) {
-    if (exercises.containsKey(key)) {
-      HapticFeedback.selectionClick();
-      setState(() {
-        _selectedExerciseKey = key;
-        _repCounter.switchExercise(exercises[key]!);
-      });
-      if (!_isCountingDown) {
-        VoiceCoach.instance.onExerciseSwitched(exercises[key]!.name);
-      }
-    }
   }
 
   void _onReset() {
@@ -349,6 +428,7 @@ class _WorkoutScreenState extends State<WorkoutScreen>
 
   void _onFinishSet() {
     final currentSpec = exercises[_selectedExerciseKey]!;
+    _stateMachine.complete();
     VoiceCoach.instance.onSetFinished(
       _repCounter.reps,
       currentSpec.isHoldBased,
@@ -372,7 +452,11 @@ class _WorkoutScreenState extends State<WorkoutScreen>
           });
         },
       ),
-    );
+    ).then((_) {
+      if (mounted) {
+        _stateMachine.resetToState(WorkoutState.playing);
+      }
+    });
   }
 
   Future<void> _onExitWorkout() async {
@@ -550,186 +634,234 @@ class _WorkoutScreenState extends State<WorkoutScreen>
       },
       child: Scaffold(
         backgroundColor: Colors.black,
-        body: Stack(
-          fit: StackFit.expand,
-          children: [
-            // 1. Camera filling the screen, with the skeleton drawn in the
-            //    very same box so joints line up with the image.
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: _isMinimized ? _onToggleMinimize : null,
-              child: _CameraStage(
-                controller: ctrl,
-                flipPreview: _flipPreview,
-                overlay: _showSkeleton
-                    ? (visible) => CustomPaint(
-                          painter: SkeletonPainter(
-                            pose: _pose,
-                            mirror: _isMirrored,
-                            chain: _repCounter.trackedChain,
-                            angle: _repCounter.angle,
-                            visible: visible,
-                          ),
-                        )
-                    : null,
-              ),
-            ),
-
-            // 2. Soft top and bottom shades so the HUD reads on any scene.
-            const IgnorePointer(child: _EdgeShade()),
-
-            // 3. HUD.
-            if (!_isMinimized && !_mocapExpanded) ...[
-              Positioned(
-                top: pad.top + 10,
-                left: 12,
-                right: 12,
-                child: WorkoutTopBar(
-                  spec: spec,
-                  onClose: _onExitWorkout,
-                  onPickExercise: _pickExercise,
-                  onFocus: _onToggleMinimize,
-                  menu: _buildMenu(),
+        body: ValueListenableBuilder<WorkoutState>(
+          valueListenable: _stateMachine.stateNotifier,
+          builder: (context, workoutState, _) {
+            final isActive = workoutState == WorkoutState.playing;
+            final isPaused = workoutState == WorkoutState.paused;
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                // 1. Camera filling the screen, with the skeleton drawn only
+                //    while actively exercising (hidden when paused).
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _isMinimized ? _onToggleMinimize : null,
+                  child: _CameraStage(
+                    controller: ctrl,
+                    flipPreview: _flipPreview,
+                    overlay: (_showSkeleton && isActive)
+                        ? (visible) => CustomPaint(
+                              painter: SkeletonPainter(
+                                pose: _pose,
+                                mirror: _isMirrored,
+                                chain: _repCounter.trackedChain,
+                                angle: _repCounter.angle,
+                                visible: visible,
+                              ),
+                            )
+                        : null,
+                  ),
                 ),
-              ),
-              Positioned(
-                top: pad.top + 68,
-                left: 12,
-                child: RepPanel(counter: _repCounter),
-              ),
-              Positioned(
-                top: pad.top + 68,
-                right: 12,
-                child: FormRing(counter: _repCounter),
-              ),
-              if (!spec.isHoldBased || _repCounter.angle != null)
-                Positioned(
-                  top: pad.top + 160,
-                  right: 30,
-                  height: compact ? 150 : 200,
-                  child: RangeGauge(counter: _repCounter),
-                ),
-              if (_showSetupTips && !_isCountingDown)
-                Positioned(
-                  left: 12,
-                  right: 12,
-                  top: pad.top + (compact ? 176 : 196),
-                  child: FadeSlideIn(
-                    child: SetupCard(
+
+                // 2. Soft top and bottom shades so the HUD reads on any scene.
+                const IgnorePointer(child: _EdgeShade()),
+
+                // 2b. Paused state border & subtle resume notice.
+                PausedOverlayIndicator(
+                    stateListenable: _stateMachine.stateNotifier),
+
+                // 3. HUD.
+                if (!_isMinimized && !_mocapExpanded) ...[
+                  Positioned(
+                    top: pad.top + 10,
+                    left: 12,
+                    right: 12,
+                    child: WorkoutTopBar(
                       spec: spec,
-                      onDismiss: () => setState(() => _showSetupTips = false),
+                      onClose: _onExitWorkout,
+                      onPickExercise: _pickExercise,
+                      onFocus: _onToggleMinimize,
+                      menu: _buildMenu(),
                     ),
                   ),
-                ),
-            ],
-
-            // 4. Motion capture panel (corner card or expanded stage).
-            if (_showMocap && !_isMinimized)
-              AnimatedPositioned(
-                duration: const Duration(milliseconds: 320),
-                curve: Curves.easeOutCubic,
-                left: _mocapExpanded
-                    ? 12
-                    : media.size.width - mocapSize.width - 12,
-                right: 12,
-                top: _mocapExpanded
-                    ? pad.top + 12
-                    : media.size.height -
-                        pad.bottom -
-                        mocapSize.height -
-                        (compact ? 150 : 166),
-                bottom: _mocapExpanded
-                    ? pad.bottom + 12
-                    : pad.bottom + (compact ? 150 : 166),
-                child: MocapView(
-                  pose: _pose,
-                  counter: _repCounter,
-                  mirror: _isMirrored,
-                  expanded: _mocapExpanded,
-                  onToggleExpand: _toggleMocapExpanded,
-                  onHide: () => setState(() => _showMocap = false),
-                ),
-              ),
-
-            // 5. Feedback and controls.
-            if (!_isMinimized && !_mocapExpanded)
-              Positioned(
-                left: 12,
-                right: 12,
-                bottom: pad.bottom + 14,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    FeedbackBanner(counter: _repCounter),
-                    const SizedBox(height: 10),
-                    WorkoutBottomBar(
-                      counter: _repCounter,
-                      onReset: _onReset,
-                      onFinishSet: _onFinishSet,
-                      mocapVisible: _showMocap,
-                      onToggleMocap: () {
-                        HapticFeedback.selectionClick();
-                        setState(() => _showMocap = !_showMocap);
-                      },
+                  Positioned(
+                    top: pad.top + 66,
+                    left: 0,
+                    right: 0,
+                    child: Center(
+                      child: WorkoutStateBadge(
+                        stateListenable: _stateMachine.stateNotifier,
+                      ),
                     ),
-                  ],
-                ),
-              ),
-
-            // 6. Focus mode: only the count and the feedback line.
-            if (_isMinimized) ...[
-              Positioned(
-                top: pad.top + 12,
-                left: 0,
-                right: 0,
-                child: Center(
-                  child: FocusPill(
-                    counter: _repCounter,
-                    onExit: _onToggleMinimize,
                   ),
-                ),
-              ),
-              Positioned(
-                left: 12,
-                right: 12,
-                bottom: pad.bottom + 14,
-                child: FeedbackBanner(counter: _repCounter),
-              ),
-            ],
-
-            // 7. Short toast for view changes.
-            Positioned(
-              top: pad.top + 70,
-              left: 40,
-              right: 40,
-              child: IgnorePointer(
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 200),
-                  child: _mirrorToast == null
-                      ? const SizedBox.shrink()
-                      : GlassPanel(
-                          key: ValueKey(_mirrorToast),
-                          radius: 999,
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 16, vertical: 10),
-                          borderColor: AppColors.lime.withValues(alpha: 0.5),
-                          child: Text(
-                            _mirrorToast!,
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                            ),
+                  Positioned(
+                    top: pad.top + 68,
+                    left: 12,
+                    child: RepPanel(counter: _repCounter),
+                  ),
+                  if (!isPaused) ...[
+                    Positioned(
+                      top: pad.top + 68,
+                      right: 12,
+                      child: FormRing(counter: _repCounter),
+                    ),
+                    if (!spec.isHoldBased || _repCounter.angle != null)
+                      Positioned(
+                        top: pad.top + 160,
+                        right: 30,
+                        height: compact ? 150 : 200,
+                        child: RangeGauge(counter: _repCounter),
+                      ),
+                    if (_showSetupTips && !_isCountingDown)
+                      Positioned(
+                        left: 12,
+                        right: 12,
+                        top: pad.top + (compact ? 176 : 196),
+                        child: FadeSlideIn(
+                          child: SetupCard(
+                            spec: spec,
+                            onDismiss: () =>
+                                setState(() => _showSetupTips = false),
                           ),
                         ),
-                ),
-              ),
-            ),
+                      ),
+                  ],
+                ],
 
-            // 8. Countdown.
-            if (_isCountingDown) _buildCountdown(spec),
-          ],
+                // 4. Motion capture panel (only during active exercise).
+                if (_showMocap && !_isMinimized && isActive)
+                  AnimatedPositioned(
+                    duration: const Duration(milliseconds: 320),
+                    curve: Curves.easeOutCubic,
+                    left: _mocapExpanded
+                        ? 12
+                        : media.size.width - mocapSize.width - 12,
+                    right: 12,
+                    top: _mocapExpanded
+                        ? pad.top + 12
+                        : media.size.height -
+                            pad.bottom -
+                            mocapSize.height -
+                            (compact ? 150 : 166),
+                    bottom: _mocapExpanded
+                        ? pad.bottom + 12
+                        : pad.bottom + (compact ? 150 : 166),
+                    child: MocapView(
+                      pose: _pose,
+                      counter: _repCounter,
+                      mirror: _isMirrored,
+                      expanded: _mocapExpanded,
+                      onToggleExpand: _toggleMocapExpanded,
+                      onHide: () => setState(() => _showMocap = false),
+                    ),
+                  ),
+
+                // 5. Feedback (active only) and standard controls.
+                if (!_isMinimized && !_mocapExpanded)
+                  Positioned(
+                    left: 12,
+                    right: 12,
+                    bottom: pad.bottom + 14,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (!isPaused) ...[
+                          FeedbackBanner(counter: _repCounter),
+                          const SizedBox(height: 10),
+                        ],
+                        WorkoutBottomBar(
+                          counter: _repCounter,
+                          stateMachine: _stateMachine,
+                          onReset: _onReset,
+                          onFinishSet: _onFinishSet,
+                          mocapVisible: _showMocap,
+                          onToggleMocap: () {
+                            HapticFeedback.selectionClick();
+                            setState(() => _showMocap = !_showMocap);
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+
+                // 6. Focus mode: only the count and (when active) feedback line.
+                if (_isMinimized) ...[
+                  Positioned(
+                    top: pad.top + 12,
+                    left: 0,
+                    right: 0,
+                    child: Center(
+                      child: FocusPill(
+                        counter: _repCounter,
+                        onExit: _onToggleMinimize,
+                      ),
+                    ),
+                  ),
+                  if (!isPaused)
+                    Positioned(
+                      left: 12,
+                      right: 12,
+                      bottom: pad.bottom + 14,
+                      child: FeedbackBanner(counter: _repCounter),
+                    ),
+                ],
+
+                // 7. Short toast for view changes.
+                Positioned(
+                  top: pad.top + 70,
+                  left: 40,
+                  right: 40,
+                  child: IgnorePointer(
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 200),
+                      child: _mirrorToast == null
+                          ? const SizedBox.shrink()
+                          : GlassPanel(
+                              key: ValueKey(_mirrorToast),
+                              radius: 999,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 16, vertical: 10),
+                              borderColor:
+                                  AppColors.lime.withValues(alpha: 0.5),
+                              child: Text(
+                                _mirrorToast!,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                    ),
+                  ),
+                ),
+
+                // 7b. Gesture hold progress bar & confirmation toast.
+                Positioned(
+                  left: 20,
+                  right: 20,
+                  bottom: pad.bottom + (_isMinimized ? 86 : 150),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      GestureConfirmationToast(
+                        holdListenable: _gestureService.holdState,
+                      ),
+                      const SizedBox(height: 8),
+                      GestureHoldProgressPill(
+                        holdListenable: _gestureService.holdState,
+                      ),
+                    ],
+                  ),
+                ),
+
+                // 8. Countdown.
+                if (_isCountingDown) _buildCountdown(spec),
+              ],
+            );
+          },
         ),
       ),
     );
@@ -743,8 +875,7 @@ class _WorkoutScreenState extends State<WorkoutScreen>
       selectedKey: _selectedExerciseKey,
       hasProgress: _repCounter.reps > 0,
       onSelected: (key) {
-        _onExerciseChanged(key);
-        setState(() => _showSetupTips = true);
+        _stateMachine.selectExerciseByKey(key);
       },
     );
   }

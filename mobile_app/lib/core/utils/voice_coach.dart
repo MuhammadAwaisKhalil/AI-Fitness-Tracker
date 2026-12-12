@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../../features/workout/workout_state_machine.dart';
+
 /// Spoken, sound and haptic feedback during a workout, voiced like a gym
 /// coach: short, energetic callouts that vary so they don't get repetitive.
 ///
@@ -222,6 +224,37 @@ class VoiceCoach {
 
   void onExerciseSwitched(String exerciseName) =>
       say('$exerciseName. Lock in!', interrupt: true);
+
+  /// Announces valid FSM state changes and exercise switches.
+  void onWorkoutTransition({
+    required WorkoutState from,
+    required WorkoutState to,
+    required WorkoutEvent event,
+    String? exerciseName,
+  }) {
+    switch (event) {
+      case WorkoutEvent.play:
+        HapticFeedback.mediumImpact();
+        if (from == WorkoutState.ready && to == WorkoutState.playing) {
+          say('Workout started.', interrupt: true);
+        } else if (from == WorkoutState.paused && to == WorkoutState.playing) {
+          say('Workout resumed.', interrupt: true);
+        }
+      case WorkoutEvent.pause:
+        if (from == WorkoutState.playing && to == WorkoutState.paused) {
+          HapticFeedback.mediumImpact();
+          say('Workout paused.', interrupt: true);
+        }
+      case WorkoutEvent.nextExercise:
+      case WorkoutEvent.previousExercise:
+        if (exerciseName != null && exerciseName.isNotEmpty) {
+          HapticFeedback.selectionClick();
+          say('Switching to $exerciseName.', interrupt: true);
+        }
+      case WorkoutEvent.complete:
+        break;
+    }
+  }
 
   void onSetFinished(int reps, bool isHold) {
     if (reps == 0) {

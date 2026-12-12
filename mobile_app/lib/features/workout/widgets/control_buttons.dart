@@ -5,12 +5,14 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/ui_kit.dart';
 import '../../../ml/models/exercise_spec.dart';
 import '../../../ml/rep_counter.dart';
+import '../workout_state_machine.dart';
 import 'hud_overlay.dart';
 
-/// Bottom controls: reset, a large Finish set button and the motion
-/// capture toggle. Sized for thumbs (min 56 px) since users tap it mid-set.
+/// Bottom controls: play/pause, reset, Finish set, and motion capture toggle.
+/// Sized for thumbs (min 56 px) and synced with [WorkoutStateMachine].
 class WorkoutBottomBar extends StatelessWidget {
   final RepCounter counter;
+  final WorkoutStateMachine stateMachine;
   final VoidCallback onReset;
   final VoidCallback onFinishSet;
   final bool mocapVisible;
@@ -19,6 +21,7 @@ class WorkoutBottomBar extends StatelessWidget {
   const WorkoutBottomBar({
     super.key,
     required this.counter,
+    required this.stateMachine,
     required this.onReset,
     required this.onFinishSet,
     required this.mocapVisible,
@@ -31,6 +34,26 @@ class WorkoutBottomBar extends StatelessWidget {
     final unit = counter.spec.isHoldBased ? 's' : '';
     return Row(
       children: [
+        ValueListenableBuilder<WorkoutState>(
+          valueListenable: stateMachine.stateNotifier,
+          builder: (context, state, _) {
+            final isPlaying = state == WorkoutState.playing;
+            return GlassIconButton(
+              icon: isPlaying
+                  ? Icons.pause_rounded
+                  : Icons.play_arrow_rounded,
+              tooltip: isPlaying ? 'Pause workout' : 'Resume workout',
+              active: state == WorkoutState.paused,
+              onPressed: state == WorkoutState.completed
+                  ? null
+                  : () {
+                      HapticFeedback.selectionClick();
+                      stateMachine.togglePlayPause();
+                    },
+            );
+          },
+        ),
+        const SizedBox(width: 8),
         GlassIconButton(
           icon: Icons.restart_alt_rounded,
           tooltip: 'Reset set',
@@ -156,7 +179,7 @@ Future<void> showExercisePicker(
                 const Padding(
                   padding: EdgeInsets.only(top: 4),
                   child: Text(
-                    'Switching starts a new set. Finish this one first to save it.',
+                    'Your current progress will be saved automatically before switching.',
                     style: TextStyle(
                       color: AppColors.warning,
                       fontSize: 12.5,

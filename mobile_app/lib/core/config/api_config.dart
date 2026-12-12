@@ -5,7 +5,7 @@
 class ApiConfig {
   // For Android emulator use 10.0.2.2, for physical device use your PC's local IP
   // For iOS simulator use localhost
-  static const String baseUrl = 'http://127.0.0.1:8000';
+  static const String baseUrl = 'http://192.168.100.91:8000';
   
   // Auth endpoints
   static const String signupUrl = '$baseUrl/user/signup';
