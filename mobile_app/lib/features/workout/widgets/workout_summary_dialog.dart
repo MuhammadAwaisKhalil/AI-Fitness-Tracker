@@ -48,6 +48,11 @@ class WorkoutSummaryDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final canSave = WorkoutSession.isValidMetrics(
+      exerciseName: exerciseName,
+      totalReps: totalReps,
+      durationSeconds: durationSeconds,
+    );
     final scoreColor = _getScoreColor();
     final minutes = durationSeconds ~/ 60;
     final seconds = durationSeconds % 60;
@@ -187,47 +192,51 @@ class WorkoutSummaryDialog extends StatelessWidget {
                   const SizedBox(width: 10),
                   Expanded(
                     child: ElevatedButton(
-                      onPressed: () async {
-                        final session = WorkoutSession(
-                          id: DateTime.now().millisecondsSinceEpoch.toString(),
-                          exerciseName: exerciseName,
-                          totalReps: totalReps,
-                          goodReps: goodReps,
-                          partialReps: partialReps,
-                          durationSeconds: durationSeconds,
-                          formScore: formScore,
-                          caloriesBurned: caloriesBurned,
-                          timestamp: DateTime.now(),
-                          summaryFeedback: _getDiagnosisFeedback(),
-                        );
-                        // Saved on the phone immediately; the upload runs
-                        // after the dialog closes and is retried on the next
-                        // sync if it fails.
-                        final upload =
-                            LocalDatabase.instance.saveSession(session);
-                        onSaved();
-                        if (!context.mounted) return;
+                      onPressed: !canSave
+                          ? null
+                          : () async {
+                              final session = WorkoutSession(
+                                id: DateTime.now()
+                                    .millisecondsSinceEpoch
+                                    .toString(),
+                                exerciseName: exerciseName,
+                                totalReps: totalReps,
+                                goodReps: goodReps,
+                                partialReps: partialReps,
+                                durationSeconds: durationSeconds,
+                                formScore: formScore,
+                                caloriesBurned: caloriesBurned,
+                                timestamp: DateTime.now(),
+                                summaryFeedback: _getDiagnosisFeedback(),
+                              );
+                              // Saved on the phone immediately; the upload runs
+                              // after the dialog closes and is retried on the next
+                              // sync if it fails.
+                              final upload =
+                                  LocalDatabase.instance.saveSession(session);
+                              onSaved();
+                              if (!context.mounted) return;
 
-                        // The app-level messenger outlives this dialog, so it
-                        // can still report the upload result after we close.
-                        final messenger = ScaffoldMessenger.of(context);
-                        Navigator.of(context).pop();
-                        final error = await upload;
-                        messenger.showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              error == null
-                                  ? 'Workout saved'
-                                  : 'Saved on this phone. Will sync when the '
-                                      'server is reachable ($error)',
-                            ),
-                            backgroundColor: AppColors.surface,
-                          ),
-                        );
-                      },
-                      child: const Text(
-                        'Save Set',
-                        style: TextStyle(fontWeight: FontWeight.bold),
+                              // The app-level messenger outlives this dialog, so it
+                              // can still report the upload result after we close.
+                              final messenger = ScaffoldMessenger.of(context);
+                              Navigator.of(context).pop();
+                              final error = await upload;
+                              messenger.showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    error == null
+                                        ? 'Workout saved'
+                                        : 'Saved on this phone. Will sync when the '
+                                            'server is reachable ($error)',
+                                  ),
+                                  backgroundColor: AppColors.surface,
+                                ),
+                              );
+                            },
+                      child: Text(
+                        canSave ? 'Save Set' : 'No Reps to Save',
+                        style: const TextStyle(fontWeight: FontWeight.bold),
                       ),
                     ),
                   ),

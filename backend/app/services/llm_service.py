@@ -28,6 +28,7 @@ from app.services.coach_tools import COACH_TOOL_DECLARATIONS, CoachToolExecutor
 from app.utils.schemas import (
     NutritionValidationResult,
     ScheduleExerciseItem,
+    SchedulePlanOutput,
     ScheduleRequest,
     UserProfile,
 )
@@ -64,8 +65,10 @@ _NUTRITION_SYSTEM_INSTRUCTION = (
     "set is_consumable=False with a rejection_reason. Otherwise, calculate calories."
 )
 _SCHEDULE_SYSTEM_INSTRUCTION = (
-    "You are an AI Fitness Coach. Refuse to prescribe exercises for acute pain. "
-    "Generate a workout schedule based on the user profile and request parameters."
+    "You are an AI Fitness Coach. Refuse to prescribe exercises for acute pain "
+    "(return an empty exercises list and explain safely in coach_note). "
+    "Generate a concise plan_title, a helpful coach_note, and a structured workout "
+    "schedule based on the user profile, recent workout history, and request parameters."
 )
 _CHAT_SYSTEM_INSTRUCTION = (
     "You are a strict but supportive AI Fitness Coach. You are NOT a doctor. "
@@ -207,17 +210,24 @@ async def evaluate_nutrition(
     return NutritionValidationResult.model_validate_json(response.text)
 
 
-async def generate_schedule(
+async def generate_schedule_with_notes(
     profile_context: dict[str, Any],
     request: ScheduleRequest,
-) -> list[dict[str, Any]]:
-    """Generate a structured workout schedule from user profile context and request."""
+    workout_history_context: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Generate a structured workout schedule with plan title and coach note."""
     client = _get_client()
+    history_block = (
+        f"\nRecent workout history: {json.dumps(workout_history_context, default=str)}"
+        if workout_history_context
+        else ""
+    )
     prompt = (
-        f"User profile context: {json.dumps(profile_context, default=str)}\n"
+        f"User profile context: {json.dumps(profile_context, default=str)}"
+        f"{history_block}\n"
         f"Schedule request: {request.model_dump_json()}\n"
-        "Generate a workout schedule as a JSON array of objects with keys: "
-        "exercise_name, sets, reps, estimated_duration."
+        "Generate a single-session workout plan with keys: plan_title, coach_note, "
+        "and exercises (array of objects with exercise_name, sets, reps, estimated_duration)."
     )
     async with client.aio:
         response = await client.aio.models.generate_content(
@@ -226,13 +236,29 @@ async def generate_schedule(
             config=types.GenerateContentConfig(
                 system_instruction=_SCHEDULE_SYSTEM_INSTRUCTION,
                 response_mime_type="application/json",
-                response_schema=list[ScheduleExerciseItem],
+                response_schema=SchedulePlanOutput,
             ),
         )
     if response.parsed is not None:
-        return [item.model_dump() for item in response.parsed]
-    raw_items = json.loads(response.text)
-    return [ScheduleExerciseItem.model_validate(item).model_dump() for item in raw_items]
+        return response.parsed.model_dump()
+    raw = json.loads(response.text)
+    if isinstance(raw, list):
+        items = [ScheduleExerciseItem.model_validate(item).model_dump() for item in raw]
+        return {
+            "plan_title": f"{request.intensity_level} {request.time_slot} Session",
+            "coach_note": "Focus on controlled form and steady breathing throughout each set.",
+            "exercises": items,
+        }
+    return SchedulePlanOutput.model_validate(raw).model_dump()
+
+
+async def generate_schedule(
+    profile_context: dict[str, Any],
+    request: ScheduleRequest,
+) -> list[dict[str, Any]]:
+    """Backwards-compatible wrapper returning only the exercise list."""
+    plan = await generate_schedule_with_notes(profile_context, request)
+    return list(plan["exercises"])
 
 
 async def _generate_with_tools(

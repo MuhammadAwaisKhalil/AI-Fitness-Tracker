@@ -19,5 +19,8 @@ class ApiConfig {
   static const String workoutLogsUrl = '$baseUrl/coach/workout/logs';
   static const String scheduleGenerateUrl = '$baseUrl/coach/schedule/generate';
   static const String schedulesUrl = '$baseUrl/coach/schedules';
+  static String scheduleActivateUrl(int id) =>
+      '$baseUrl/coach/schedules/$id/activate';
+  static String scheduleDeleteUrl(int id) => '$baseUrl/coach/schedules/$id';
   static const String chatUrl = '$baseUrl/coach/chat';
 }

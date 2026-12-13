@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 
 import '../core/config/api_config.dart';
 import '../core/services/token_storage.dart';
+import '../core/storage/local_database.dart';
 import '../features/auth/services/auth_service.dart';
 
 /// Exception thrown when a FastAPI call fails or returns an error status.
@@ -112,7 +113,7 @@ class WorkoutLogResult {
   }
 }
 
-/// Response model for `POST /coach/schedule/generate`.
+/// Response model for `POST /coach/schedule/generate` and `/coach/schedules`.
 class WorkoutScheduleResult {
   final int id;
   final String scheduledDate;
@@ -121,6 +122,9 @@ class WorkoutScheduleResult {
   final bool equipmentAvailable;
   final List<ScheduledExercise> exercises;
   final bool syncedToCalendar;
+  final bool isActive;
+  final String? planTitle;
+  final String? coachNote;
 
   const WorkoutScheduleResult({
     required this.id,
@@ -130,7 +134,15 @@ class WorkoutScheduleResult {
     required this.equipmentAvailable,
     required this.exercises,
     required this.syncedToCalendar,
+    this.isActive = false,
+    this.planTitle,
+    this.coachNote,
   });
+
+  String get displayTitle =>
+      (planTitle != null && planTitle!.trim().isNotEmpty)
+          ? planTitle!.trim()
+          : '$intensityLevel $timeSlot Plan';
 
   factory WorkoutScheduleResult.fromJson(Map<String, dynamic> json) {
     final rawExercises = (json['exercises'] as List<dynamic>? ?? []);
@@ -144,6 +156,9 @@ class WorkoutScheduleResult {
           .map((e) => ScheduledExercise.fromJson(e as Map<String, dynamic>))
           .toList(),
       syncedToCalendar: json['synced_to_calendar'] as bool? ?? false,
+      isActive: json['is_active'] as bool? ?? false,
+      planTitle: json['plan_title'] as String?,
+      coachNote: json['coach_note'] as String?,
     );
   }
 }
@@ -251,6 +266,13 @@ class ApiService {
     required int durationSeconds,
     required double caloriesBurned,
   }) async {
+    if (!WorkoutSession.isValidMetrics(
+      exerciseName: exerciseName,
+      totalReps: totalReps,
+      durationSeconds: durationSeconds,
+    )) {
+      throw const ApiException(400, 'This set has no valid reps or duration to save.');
+    }
     final payload = <String, dynamic>{
       'exercise_name': exerciseName,
       if (totalReps > 0) 'reps': totalReps,
@@ -319,6 +341,93 @@ class ApiService {
       throw ApiException(
         response.statusCode,
         _extractErrorMessage(response, 'Could not load your workout plans.'),
+      );
+    } on ApiException {
+      rethrow;
+    } on TimeoutException {
+      throw const ApiException(408, 'Request timed out. Check your connection.');
+    } catch (e) {
+      throw ApiException(500, 'Network error: $e');
+    }
+  }
+
+  /// `GET /coach/schedules?all_plans=true` — all saved plans for the signed-in user.
+  Future<List<WorkoutScheduleResult>> fetchAllSchedules() async {
+    try {
+      final headers = await _authHeaders();
+      final uri = Uri.parse(ApiConfig.schedulesUrl).replace(
+        queryParameters: {'all_plans': 'true'},
+      );
+      final response =
+          await http.get(uri, headers: headers).timeout(_timeout);
+
+      if (response.statusCode == 200) {
+        final list = jsonDecode(response.body) as List<dynamic>;
+        return list
+            .map((e) =>
+                WorkoutScheduleResult.fromJson(e as Map<String, dynamic>))
+            .toList();
+      }
+      throw ApiException(
+        response.statusCode,
+        _extractErrorMessage(response, 'Could not load your saved plans.'),
+      );
+    } on ApiException {
+      rethrow;
+    } on TimeoutException {
+      throw const ApiException(408, 'Request timed out. Check your connection.');
+    } catch (e) {
+      throw ApiException(500, 'Network error: $e');
+    }
+  }
+
+  /// `PATCH /coach/schedules/{id}/activate` — marks one plan active.
+  Future<WorkoutScheduleResult> activateSchedule(int scheduleId) async {
+    try {
+      final headers = await _authHeaders();
+      final response = await http
+          .patch(
+            Uri.parse(ApiConfig.scheduleActivateUrl(scheduleId)),
+            headers: headers,
+          )
+          .timeout(_timeout);
+
+      if (response.statusCode == 200) {
+        return WorkoutScheduleResult.fromJson(
+          jsonDecode(response.body) as Map<String, dynamic>,
+        );
+      }
+      throw ApiException(
+        response.statusCode,
+        _extractErrorMessage(response, 'Could not activate workout plan.'),
+      );
+    } on ApiException {
+      rethrow;
+    } on TimeoutException {
+      throw const ApiException(408, 'Request timed out. Check your connection.');
+    } catch (e) {
+      throw ApiException(500, 'Network error: $e');
+    }
+  }
+
+  /// `DELETE /coach/schedules/{id}` — deletes a saved plan and returns new active id.
+  Future<int?> deleteSchedule(int scheduleId) async {
+    try {
+      final headers = await _authHeaders();
+      final response = await http
+          .delete(
+            Uri.parse(ApiConfig.scheduleDeleteUrl(scheduleId)),
+            headers: headers,
+          )
+          .timeout(_timeout);
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        return (data['new_active_id'] as num?)?.toInt();
+      }
+      throw ApiException(
+        response.statusCode,
+        _extractErrorMessage(response, 'Could not delete workout plan.'),
       );
     } on ApiException {
       rethrow;

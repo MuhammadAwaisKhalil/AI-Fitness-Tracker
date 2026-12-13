@@ -5,6 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../../features/auth/services/auth_service.dart';
 import '../../services/api_service.dart';
+import 'plan_store.dart';
 
 /// Represents a single recorded workout set.
 class WorkoutSession {
@@ -40,6 +41,25 @@ class WorkoutSession {
   });
 
   bool get isSynced => serverId != null;
+
+  /// True when the session reflects actual completed work:
+  /// rep-based exercises require `totalReps > 0`; hold-based exercises (e.g. Plank)
+  /// require `durationSeconds >= 5`.
+  static bool isValidMetrics({
+    required String exerciseName,
+    required int totalReps,
+    required int durationSeconds,
+  }) {
+    final isHold =
+        findCatalogExercise(exerciseName)?.value.isHoldBased ?? false;
+    return isHold ? durationSeconds >= 5 : totalReps > 0;
+  }
+
+  bool get hasValidWork => isValidMetrics(
+        exerciseName: exerciseName,
+        totalReps: totalReps,
+        durationSeconds: durationSeconds,
+      );
 
   WorkoutSession withServerId(int id) => WorkoutSession(
         id: this.id,
@@ -143,8 +163,11 @@ class LocalDatabase {
       final raw = await _storage.read(key: _key);
       if (raw != null && raw.isNotEmpty) {
         final list = jsonDecode(raw) as List<dynamic>;
-        _sessions.addAll(list.map(
-            (e) => WorkoutSession.fromJson(e as Map<String, dynamic>)));
+        _sessions.addAll(
+          list
+              .map((e) => WorkoutSession.fromJson(e as Map<String, dynamic>))
+              .where((s) => s.hasValidWork),
+        );
         _sortNewestFirst();
       }
     } catch (e) {
@@ -166,9 +189,13 @@ class LocalDatabase {
       _sessions.sort((a, b) => b.timestamp.compareTo(a.timestamp));
 
   /// Saves a finished set on the phone right away, then uploads it.
+  /// Empty / 0-rep sets are rejected cleanly before touching local or server DBs.
   /// Returns null when the upload worked, or the reason it didn't (the set
   /// stays saved and is retried on the next [sync]).
   Future<String?> saveSession(WorkoutSession session) async {
+    if (!session.hasValidWork) {
+      return 'No valid work completed to save.';
+    }
     await _ensureLoaded();
     _sessions.insert(0, session);
     revision.value++;
@@ -177,6 +204,7 @@ class LocalDatabase {
   }
 
   Future<String?> _upload(WorkoutSession s) async {
+    if (!s.hasValidWork) return 'No valid work completed to save.';
     if (!AuthService.instance.isLoggedIn) return 'Not signed in';
     try {
       final id = await ApiService.instance.logWorkout(
@@ -210,7 +238,9 @@ class LocalDatabase {
     // upload time, so only same-day sets are retried to keep dates right.
     final today = DateTime.now();
     for (final s in List.of(_sessions)) {
-      if (!s.isSynced && _sameDay(s.timestamp, today)) await _upload(s);
+      if (!s.isSynced && s.hasValidWork && _sameDay(s.timestamp, today)) {
+        await _upload(s);
+      }
     }
 
     try {

@@ -130,7 +130,7 @@ class ScheduleRequest(BaseModel):
 
 
 class WorkoutScheduleResponse(BaseModel):
-    """Response body for POST /coach/schedule/generate."""
+    """Response body for POST /coach/schedule/generate and schedule endpoints."""
 
     id: int
     user_id: int
@@ -140,6 +140,9 @@ class WorkoutScheduleResponse(BaseModel):
     equipment_available: bool
     exercises: list[dict[str, Any]]
     synced_to_calendar: bool
+    is_active: bool = False
+    plan_title: Optional[str] = None
+    coach_note: Optional[str] = None
 
     class Config:
         from_attributes = True
@@ -154,21 +157,45 @@ class ScheduleExerciseItem(BaseModel):
     estimated_duration: str
 
 
+class SchedulePlanOutput(BaseModel):
+    """Structured plan output returned by the Schedule Agent."""
+
+    plan_title: str
+    coach_note: str
+    exercises: list[ScheduleExerciseItem]
+
+
+class DeleteScheduleResponse(BaseModel):
+    """Response body for DELETE /coach/schedules/{schedule_id}."""
+
+    deleted_id: int
+    new_active_id: Optional[int] = None
+
+
 class WorkoutLogRequest(BaseModel):
     """Request body for POST /coach/workout/log (e.g. a camera-tracked set from the app)."""
 
     model_config = ConfigDict(str_strip_whitespace=True)
 
     exercise_name: str = Field(..., min_length=1, max_length=255, examples=["Squat"])
-    reps: Optional[int] = Field(default=None, ge=1, le=10000, examples=[15])
+    reps: Optional[int] = Field(default=None, ge=0, le=10000, examples=[15])
     duration_minutes: Optional[float] = Field(default=None, gt=0, le=600, examples=[0.75])
     calories_burned: Optional[int] = Field(default=None, ge=0, le=5000, examples=[18])
 
     @model_validator(mode="after")
     def reps_or_duration(self) -> "WorkoutLogRequest":
-        # Mirrors the ck_workout_logs_reps_or_duration check constraint in the database.
-        if self.reps is None and self.duration_minutes is None:
-            raise ValueError("Provide reps, duration_minutes, or both.")
+        # Reject empty/0-rep rows (and holds under 5s, allowing tiny float tolerance).
+        if self.reps is not None and self.reps <= 0:
+            raise ValueError("reps must be greater than 0 when provided.")
+        has_reps = self.reps is not None and self.reps > 0
+        has_duration = (
+            self.duration_minutes is not None
+            and self.duration_minutes >= (5.0 / 60.0) - 1e-4
+        )
+        if not has_reps and not has_duration:
+            raise ValueError(
+                "Empty workout rejected: provide reps > 0 or duration of at least 5 seconds."
+            )
         return self
 
 

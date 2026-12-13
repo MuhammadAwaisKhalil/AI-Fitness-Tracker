@@ -28,20 +28,19 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  /// Sessions per week that count as 100 % on the progress ring.
-  static const int _weeklyGoal = 5;
-
   ExerciseCategory? _filterCategory; // null = All
   int _totalReps = 0;
   double _totalCalories = 0.0;
   double _avgForm = 0.0;
   List<WorkoutSession> _sessions = const [];
+  WeeklyGoalSummary _weeklySummary = const WeeklyGoalSummary.empty();
 
   @override
   void initState() {
     super.initState();
     _loadStats();
     LocalDatabase.instance.revision.addListener(_loadStats);
+    PlanStore.instance.revision.addListener(_recomputeWeeklySummary);
     // Home is rebuilt after every sign-in, so this loads the signed-in
     // user's saved plans from the server.
     // It also pulls saved workouts so today's progress survives restarts.
@@ -62,7 +61,17 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     LocalDatabase.instance.revision.removeListener(_loadStats);
+    PlanStore.instance.revision.removeListener(_recomputeWeeklySummary);
     super.dispose();
+  }
+
+  void _recomputeWeeklySummary() {
+    final summary = PlanStore.instance.weeklyGoalFor(_weekStart, _sessions);
+    if (mounted) {
+      setState(() => _weeklySummary = summary);
+    } else {
+      _weeklySummary = summary;
+    }
   }
 
   Future<void> _loadStats() async {
@@ -70,6 +79,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final cals = await LocalDatabase.instance.getTotalCaloriesBurned();
     final form = await LocalDatabase.instance.getAverageFormScore();
     final sessions = await LocalDatabase.instance.getSessions();
+    final summary = PlanStore.instance.weeklyGoalFor(_weekStart, sessions);
 
     if (mounted) {
       setState(() {
@@ -77,6 +87,7 @@ class _HomeScreenState extends State<HomeScreen> {
         _totalCalories = cals;
         _avgForm = form;
         _sessions = sessions;
+        _weeklySummary = summary;
       });
     }
   }
@@ -283,15 +294,25 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildWeeklyProgress() {
-    final week = _thisWeek;
-    final done = week.length;
-    final progress = (done / _weeklyGoal).clamp(0.0, 1.0);
-    final minutes =
-        week.fold<int>(0, (sum, s) => sum + s.durationSeconds) ~/ 60;
-    final kcal = week.fold<double>(0, (sum, s) => sum + s.caloriesBurned);
+    final summary = _weeklySummary;
+    final progress = summary.progress;
+    final minutes = summary.totalMinutes;
+    final kcal = summary.totalKcal;
+    final extraPct = (summary.extraBonus * 100).round();
     final active = _activeDays;
     final todayIndex = DateTime.now().weekday - 1;
     const labels = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+
+    final String statusText;
+    if (progress >= 1.0) {
+      statusText = 'Weekly goal smashed. Keep the momentum!';
+    } else if (summary.plannedDaysCount > 0) {
+      statusText =
+          '${summary.completedDaysCount} of ${summary.plannedDaysCount} plan days complete'
+          '${extraPct > 0 ? ' (+$extraPct% extra)' : ''}';
+    } else {
+      statusText = 'Select or generate a plan to track weekly coverage';
+    }
 
     return AppCard(
       highlight: true,
@@ -328,9 +349,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      done >= _weeklyGoal
-                          ? 'Weekly goal smashed. Keep the momentum!'
-                          : '${_weeklyGoal - done} more session${_weeklyGoal - done == 1 ? '' : 's'} to hit your goal',
+                      statusText,
                       style: const TextStyle(
                         color: AppColors.textSecondary,
                         fontSize: 13,
@@ -348,6 +367,12 @@ class _HomeScreenState extends State<HomeScreen> {
                           icon: Icons.local_fire_department_rounded,
                           label: '${kcal.toStringAsFixed(0)} kcal',
                         ),
+                        if (extraPct > 0)
+                          AppPill(
+                            icon: Icons.add_circle_outline_rounded,
+                            label: '+$extraPct% extra',
+                            color: AppColors.lime,
+                          ),
                       ],
                     ),
                   ],
@@ -371,7 +396,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ),
                     Text(
-                      '$done/$_weeklyGoal done',
+                      '${summary.completedDaysCount}/${summary.plannedDaysCount} days',
                       style: const TextStyle(
                         color: AppColors.textSecondary,
                         fontSize: 10.5,

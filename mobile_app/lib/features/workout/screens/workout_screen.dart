@@ -206,9 +206,9 @@ class _WorkoutScreenState extends State<WorkoutScreen>
   void _saveCurrentProgressBeforeSwitch() {
     final prevReps = _repCounter.reps;
     final prevDuration = _repCounter.durationSeconds;
-    if (prevReps <= 0 && prevDuration < 5) return;
-
     final prevSpec = _repCounter.spec;
+    final hasValidWork = prevSpec.isHoldBased ? prevDuration >= 5 : prevReps > 0;
+    if (!hasValidWork) return;
     final session = WorkoutSession(
       id: DateTime.now().millisecondsSinceEpoch.toString(),
       exerciseName: prevSpec.name,

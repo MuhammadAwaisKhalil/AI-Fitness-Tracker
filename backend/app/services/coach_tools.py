@@ -80,10 +80,11 @@ COACH_TOOL_DECLARATIONS = [
     types.FunctionDeclaration(
         name="get_workout_schedule",
         description=(
-            "Look up the user's saved workout schedules (plans generated in the app's "
-            "Plan tab) from days_back days ago to days_ahead days ahead, including "
-            "today. Returns one plan per date with its exercises, sets and reps. Use "
-            "it when the user asks what to train today, this week, or about their plan."
+            "Look up the user's saved workout schedules and active workout plan "
+            "generated in the app's Plan tab, including the currently active plan, "
+            "all saved plans (up to 5), and any schedules in the requested date range. "
+            "Use it when the user asks what to train today, what plan they are "
+            "following, or what exercises are in their saved plans."
         ),
         parameters=_S(
             type=_T.OBJECT,
@@ -313,35 +314,43 @@ class CoachToolExecutor:
         today = datetime.now(timezone.utc).date()
         start, end = today - timedelta(days=back), today + timedelta(days=ahead)
 
-        rows = self._db.execute(
+        all_rows = self._db.execute(
             select(WorkoutSchedule)
-            .where(
-                WorkoutSchedule.user_id == self._user_id,
-                WorkoutSchedule.scheduled_date >= start,
-                WorkoutSchedule.scheduled_date <= end,
-            )
-            .order_by(WorkoutSchedule.scheduled_date, WorkoutSchedule.id)
+            .where(WorkoutSchedule.user_id == self._user_id)
+            .order_by(WorkoutSchedule.is_active.desc(), WorkoutSchedule.id.desc())
         ).scalars().all()
 
+        def _serialize_plan(s: WorkoutSchedule) -> dict[str, Any]:
+            return {
+                "id": s.id,
+                "is_active": bool(s.is_active),
+                "plan_title": s.plan_title or f"{s.intensity_level} {s.time_slot} Plan",
+                "coach_note": s.coach_note,
+                "date": s.scheduled_date.isoformat(),
+                "time_slot": s.time_slot,
+                "intensity_level": s.intensity_level,
+                "equipment_available": s.equipment_available,
+                "exercises": s.exercises,
+            }
+
+        active_row = next((r for r in all_rows if r.is_active), all_rows[0] if all_rows else None)
+
+        range_rows = [
+            r for r in all_rows if start <= r.scheduled_date <= end
+        ]
         latest: dict[date, WorkoutSchedule] = {}
-        for row in rows:  # later ids win, matching what the app shows
+        for row in sorted(range_rows, key=lambda r: (r.scheduled_date, r.id)):
             latest[row.scheduled_date] = row
 
         return {
             "today": today.isoformat(),
             "from_date": start.isoformat(),
             "to_date": end.isoformat(),
+            "total_saved_plans": len(all_rows),
+            "active_plan": _serialize_plan(active_row) if active_row is not None else None,
+            "saved_plans": [_serialize_plan(r) for r in all_rows[:MAX_LISTED_ROWS]],
             "scheduled_day_count": len(latest),
-            "schedules": [
-                {
-                    "date": d.isoformat(),
-                    "time_slot": s.time_slot,
-                    "intensity_level": s.intensity_level,
-                    "equipment_available": s.equipment_available,
-                    "exercises": s.exercises,
-                }
-                for d, s in sorted(latest.items())
-            ][:MAX_LISTED_ROWS],
+            "schedules": [_serialize_plan(s) for _, s in sorted(latest.items())][:MAX_LISTED_ROWS],
         }
 
     # -- writes --------------------------------------------------------------
@@ -414,11 +423,13 @@ class CoachToolExecutor:
         name = _text(exercise_name, "exercise_name", 255)
         if name is None:
             raise ToolInputError("exercise_name is required.")
-        duration = _number(duration_minutes, "duration_minutes", 0.1, 600)
+        duration = _number(duration_minutes, "duration_minutes", 0.01, 600)
         rep_count = _number(reps, "reps", 1, 10000, integer=True)
         calories = _number(calories_burned, "calories_burned", 0, 5000, integer=True)
         if duration is None and rep_count is None:
             raise ToolInputError("Provide duration_minutes, reps, or both.")
+        if rep_count is None and duration is not None and duration < (5.0 / 60.0) - 1e-4:
+            raise ToolInputError("Timed workouts must be at least 5 seconds.")
 
         key = (name.lower(), duration, rep_count)
         for i, (earlier_key, earlier_result) in enumerate(self._earlier_logs):
@@ -436,6 +447,7 @@ class CoachToolExecutor:
         )
         with self._db.begin_nested():
             self._db.add(entry)
+            self._db.flush()
 
         result = {
             "status": "logged",

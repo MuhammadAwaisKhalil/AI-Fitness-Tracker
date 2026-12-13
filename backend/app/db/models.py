@@ -12,6 +12,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -121,6 +122,7 @@ class WorkoutLog(Base):
             "reps IS NOT NULL OR duration_minutes IS NOT NULL",
             name="ck_workout_logs_reps_or_duration",
         ),
+        Index("ix_workout_logs_user_id_logged_at", "user_id", "logged_at"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
@@ -162,9 +164,17 @@ class WorkoutSchedule(Base):
     synced_to_calendar: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default="false", default=False
     )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default="false", default=False
+    )
+    plan_title: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
+    coach_note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     def __repr__(self) -> str:
-        return f"<WorkoutSchedule id={self.id} user_id={self.user_id} date={self.scheduled_date}>"
+        return (
+            f"<WorkoutSchedule id={self.id} user_id={self.user_id} "
+            f"date={self.scheduled_date} active={self.is_active}>"
+        )
 
 
 class ChatMessage(Base):

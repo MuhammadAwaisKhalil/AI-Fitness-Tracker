@@ -11,7 +11,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from google.genai import errors as genai_errors
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.auth_utils import get_current_user
@@ -29,11 +29,12 @@ from app.services.llm_service import (
     LLM_DEADLINE_SECONDS,
     chat_with_coach,
     evaluate_nutrition,
-    generate_schedule,
+    generate_schedule_with_notes,
 )
 from app.utils.schemas import (
     ChatRequest,
     ChatResponse,
+    DeleteScheduleResponse,
     NutritionLogRequest,
     NutritionLogResponse,
     ScheduleRequest,
@@ -43,6 +44,7 @@ from app.utils.schemas import (
 )
 
 router = APIRouter()
+MAX_SAVED_PLANS = 5
 
 
 def _too_slow(service: str) -> HTTPException:
@@ -177,6 +179,42 @@ def list_workout_logs(
     )
 
 
+def _build_schedule_history_context(db: Session, user_id: int) -> dict[str, Any]:
+    """Summarize recent 7-day workouts and current active plan for schedule generation."""
+    since = datetime.now(timezone.utc) - timedelta(days=7)
+    recent_logs = list(
+        db.execute(
+            select(WorkoutLog)
+            .where(
+                WorkoutLog.user_id == user_id,
+                WorkoutLog.logged_at >= since,
+            )
+            .order_by(WorkoutLog.logged_at.desc())
+            .limit(15)
+        )
+        .scalars()
+        .all()
+    )
+    active = db.execute(
+        select(WorkoutSchedule).where(
+            WorkoutSchedule.user_id == user_id,
+            WorkoutSchedule.is_active.is_(True),
+        )
+    ).scalar_one_or_none()
+    return {
+        "recent_7d_sessions": len(recent_logs),
+        "recent_exercises": [
+            {
+                "exercise_name": r.exercise_name,
+                "reps": r.reps,
+                "duration_minutes": r.duration_minutes,
+            }
+            for r in recent_logs[:8]
+        ],
+        "current_active_plan": active.plan_title if active else None,
+    }
+
+
 @router.post(
     "/schedule/generate",
     response_model=WorkoutScheduleResponse,
@@ -188,11 +226,26 @@ async def create_workout_schedule(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> WorkoutSchedule:
-    """Fetch user's Hot Context profile, generate a workout plan via LLM, and save to DB."""
+    """Validate 5-plan limit before LLM inference, generate plan, and mark active."""
+    saved_count = db.execute(
+        select(func.count(WorkoutSchedule.id)).where(
+            WorkoutSchedule.user_id == current_user.id
+        )
+    ).scalar_one()
+    if saved_count >= MAX_SAVED_PLANS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"You have reached the maximum of {MAX_SAVED_PLANS} saved workout plans. "
+                "Please delete one of your previous plans before generating a new one."
+            ),
+        )
+
     profile_context = _build_profile_context(db, current_user.id)
+    history_context = _build_schedule_history_context(db, current_user.id)
     try:
-        exercises = await asyncio.wait_for(
-            generate_schedule(profile_context, body),
+        generated = await asyncio.wait_for(
+            generate_schedule_with_notes(profile_context, body, history_context),
             timeout=LLM_DEADLINE_SECONDS,
         )
     except asyncio.TimeoutError as exc:
@@ -204,14 +257,28 @@ async def create_workout_schedule(
         ) from exc
     target_date = body.scheduled_date or datetime.now(timezone.utc).date()
 
+    # Enforce at most one active plan per user before inserting the new active plan.
+    db.execute(
+        update(WorkoutSchedule)
+        .where(
+            WorkoutSchedule.user_id == current_user.id,
+            WorkoutSchedule.is_active.is_(True),
+        )
+        .values(is_active=False)
+    )
+    db.flush()
+
     schedule = WorkoutSchedule(
         user_id=current_user.id,
         scheduled_date=target_date,
         time_slot=body.time_slot,
         intensity_level=body.intensity_level,
         equipment_available=body.equipment,
-        exercises=exercises,
+        exercises=generated["exercises"],
         synced_to_calendar=False,
+        is_active=True,
+        plan_title=generated.get("plan_title"),
+        coach_note=generated.get("coach_note"),
     )
     db.add(schedule)
     db.commit()
@@ -240,14 +307,25 @@ def list_workout_schedules(
     end: date | None = Query(
         default=None, description="Last date to include (defaults to 14 days ahead, UTC)."
     ),
+    all_plans: bool = Query(
+        default=False,
+        description="If true, return all saved plans for the user ordered active/newest first.",
+    ),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[WorkoutSchedule]:
-    """Read-only: schedules saved by /schedule/generate, oldest date first.
+    """List saved schedules either across all plans or within a date window."""
+    if all_plans:
+        return list(
+            db.execute(
+                select(WorkoutSchedule)
+                .where(WorkoutSchedule.user_id == current_user.id)
+                .order_by(WorkoutSchedule.is_active.desc(), WorkoutSchedule.id.desc())
+            )
+            .scalars()
+            .all()
+        )
 
-    A date can hold several generated plans; they are ordered by id so the
-    client can treat the last one for a date as the current plan.
-    """
     today = datetime.now(timezone.utc).date()
     start = start or today - timedelta(days=7)
     end = end or today + timedelta(days=14)
@@ -274,6 +352,98 @@ def list_workout_schedules(
         .scalars()
         .all()
     )
+
+
+@router.patch(
+    "/schedules/{schedule_id}/activate",
+    response_model=WorkoutScheduleResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Select one saved workout plan as the user's active plan",
+)
+def activate_workout_schedule(
+    schedule_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> WorkoutSchedule:
+    """Mark one saved plan as active and deactivate all others for the user."""
+    target = db.execute(
+        select(WorkoutSchedule).where(
+            WorkoutSchedule.id == schedule_id,
+            WorkoutSchedule.user_id == current_user.id,
+        )
+    ).scalar_one_or_none()
+    if target is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Workout plan not found.",
+        )
+
+    db.execute(
+        update(WorkoutSchedule)
+        .where(
+            WorkoutSchedule.user_id == current_user.id,
+            WorkoutSchedule.id != schedule_id,
+            WorkoutSchedule.is_active.is_(True),
+        )
+        .values(is_active=False)
+    )
+    db.flush()
+    target.is_active = True
+    db.commit()
+    db.refresh(target)
+    return target
+
+
+@router.delete(
+    "/schedules/{schedule_id}",
+    response_model=DeleteScheduleResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Delete a saved workout plan",
+)
+def delete_workout_schedule(
+    schedule_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> DeleteScheduleResponse:
+    """Delete an owned workout plan and promote the latest remaining one if needed."""
+    target = db.execute(
+        select(WorkoutSchedule).where(
+            WorkoutSchedule.id == schedule_id,
+            WorkoutSchedule.user_id == current_user.id,
+        )
+    ).scalar_one_or_none()
+    if target is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Workout plan not found.",
+        )
+
+    was_active = target.is_active
+    db.delete(target)
+    db.flush()
+
+    new_active_id: int | None = None
+    if was_active:
+        next_plan = db.execute(
+            select(WorkoutSchedule)
+            .where(WorkoutSchedule.user_id == current_user.id)
+            .order_by(WorkoutSchedule.id.desc())
+            .limit(1)
+        ).scalar_one_or_none()
+        if next_plan is not None:
+            next_plan.is_active = True
+            new_active_id = next_plan.id
+    else:
+        existing_active = db.execute(
+            select(WorkoutSchedule.id).where(
+                WorkoutSchedule.user_id == current_user.id,
+                WorkoutSchedule.is_active.is_(True),
+            )
+        ).scalar_one_or_none()
+        new_active_id = existing_active
+
+    db.commit()
+    return DeleteScheduleResponse(deleted_id=schedule_id, new_active_id=new_active_id)
 
 
 @router.post(

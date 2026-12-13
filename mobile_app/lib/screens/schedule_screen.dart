@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 import '../core/storage/plan_store.dart';
 import '../core/theme/app_theme.dart';
 import '../core/theme/ui_kit.dart';
+import '../features/auth/services/auth_service.dart';
+import '../features/workout/widgets/start_exercise_sheet.dart';
 import '../services/api_service.dart';
 
 /// Structured workout schedule generator screen wired to `POST /coach/schedule/generate`.
@@ -28,9 +30,19 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
   final _medicalCtrl = TextEditingController();
 
   bool _isLoading = false;
-  WorkoutScheduleResult? _scheduleResult;
+  int? _busyPlanId;
+  final Set<int> _expandedPlanIds = {};
+  final Set<int> _collapsedPlanIds = {};
   final _scrollCtrl = ScrollController();
-  final _resultKey = GlobalKey();
+  final _savedPlansKey = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    if (AuthService.instance.isLoggedIn && !PlanStore.instance.hasLoadedAllPlans) {
+      PlanStore.instance.refreshAllPlans();
+    }
+  }
 
   @override
   void dispose() {
@@ -41,6 +53,28 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
 
   Future<void> _generateSchedule() async {
     FocusScope.of(context).unfocus();
+
+    if (PlanStore.instance.savedPlans.length >= PlanStore.maxSavedPlans) {
+      HapticFeedback.heavyImpact();
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Plan limit reached (5/5)'),
+          content: const Text(
+            'You already have 5 saved workout plans. Please delete one of '
+            'your previous plans below before generating a new one.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('OK'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+
     setState(() => _isLoading = true);
 
     try {
@@ -51,16 +85,16 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
         medicalDisability: _medicalCtrl.text,
       );
 
-      // Save even if the screen closed, so the week view shows the plan.
       PlanStore.instance.saveGenerated(result);
       if (!mounted) return;
       HapticFeedback.mediumImpact();
       setState(() {
-        _scheduleResult = result;
+        _expandedPlanIds.add(result.id);
+        _collapsedPlanIds.remove(result.id);
       });
-      // Bring the new plan into view once it has been laid out.
+      // Bring Saved Plans into view once laid out.
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        final ctx = _resultKey.currentContext;
+        final ctx = _savedPlansKey.currentContext;
         if (ctx != null && ctx.mounted) {
           Scrollable.ensureVisible(
             ctx,
@@ -80,6 +114,93 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
         setState(() => _isLoading = false);
       }
     }
+  }
+
+  Future<void> _activatePlan(WorkoutScheduleResult plan) async {
+    if (plan.isActive || _busyPlanId != null) return;
+    HapticFeedback.selectionClick();
+    setState(() => _busyPlanId = plan.id);
+    try {
+      await PlanStore.instance.activatePlan(plan.id);
+      if (!mounted) return;
+      setState(() {
+        _expandedPlanIds.add(plan.id);
+        _collapsedPlanIds.remove(plan.id);
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Following "${plan.displayTitle}"')),
+      );
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message)),
+      );
+    } finally {
+      if (mounted) setState(() => _busyPlanId = null);
+    }
+  }
+
+  Future<void> _deletePlan(WorkoutScheduleResult plan) async {
+    if (_busyPlanId != null) return;
+    HapticFeedback.selectionClick();
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete plan?'),
+        content: Text(
+          'Remove "${plan.displayTitle}" from your saved plans?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: TextButton.styleFrom(foregroundColor: AppColors.danger),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true || !mounted) return;
+
+    setState(() => _busyPlanId = plan.id);
+    try {
+      await PlanStore.instance.deletePlan(plan.id);
+      if (!mounted) return;
+      _expandedPlanIds.remove(plan.id);
+      _collapsedPlanIds.remove(plan.id);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Plan deleted')),
+      );
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message)),
+      );
+    } finally {
+      if (mounted) setState(() => _busyPlanId = null);
+    }
+  }
+
+  bool _isPlanExpanded(WorkoutScheduleResult plan) {
+    if (_collapsedPlanIds.contains(plan.id)) return false;
+    if (_expandedPlanIds.contains(plan.id)) return true;
+    return plan.isActive;
+  }
+
+  void _toggleExpanded(WorkoutScheduleResult plan) {
+    HapticFeedback.selectionClick();
+    setState(() {
+      if (_isPlanExpanded(plan)) {
+        _expandedPlanIds.remove(plan.id);
+        _collapsedPlanIds.add(plan.id);
+      } else {
+        _collapsedPlanIds.remove(plan.id);
+        _expandedPlanIds.add(plan.id);
+      }
+    });
   }
 
   static const Map<String, IconData> _slotIcons = {
@@ -203,43 +324,80 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
               ],
             ),
           ),
-          if (_scheduleResult != null) ...[
-            const SizedBox(height: 26),
-            _PlanHeader(key: _resultKey, result: _scheduleResult!),
-            const SizedBox(height: 14),
-            if (_scheduleResult!.exercises.isEmpty)
-              AppCard(
-                padding: const EdgeInsets.all(16),
-                child: Row(
-                  children: [
-                    const IconBadge(
-                      icon: Icons.health_and_safety_rounded,
-                      color: AppColors.warning,
-                      size: 40,
-                    ),
-                    const SizedBox(width: 12),
-                    const Expanded(
+          const SizedBox(height: 26),
+          ListenableBuilder(
+            listenable: Listenable.merge([
+              PlanStore.instance.revision,
+              PlanStore.instance.syncState,
+            ]),
+            builder: (context, _) {
+              final plans = PlanStore.instance.savedPlans;
+              final sync = PlanStore.instance.syncState.value;
+              return Column(
+                key: _savedPlansKey,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Saved Plans (${plans.length})',
+                          style: const TextStyle(
+                            color: AppColors.textPrimary,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      AppPill(
+                        label: '${plans.length}/${PlanStore.maxSavedPlans} used',
+                        color: plans.length >= PlanStore.maxSavedPlans
+                            ? AppColors.warning
+                            : AppColors.textSecondary,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  if (sync == PlanSyncState.loading && plans.isEmpty)
+                    const Center(
+                      child: Padding(
+                        padding: EdgeInsets.all(24),
+                        child: CircularProgressIndicator(),
+                      ),
+                    )
+                  else if (plans.isEmpty)
+                    const AppCard(
+                      padding: EdgeInsets.all(18),
                       child: Text(
-                        'No exercises prescribed due to reported acute pain or '
-                        'medical restrictions. Please rest or consult a physician.',
+                        'No saved workout plans yet. Generate your first plan above!',
                         style: TextStyle(
                           color: AppColors.textSecondary,
                           height: 1.4,
                         ),
                       ),
-                    ),
-                  ],
-                ),
-              )
-            else
-              ...List.generate(
-                _scheduleResult!.exercises.length,
-                (i) => _ExerciseScheduleCard(
-                  index: i + 1,
-                  exercise: _scheduleResult!.exercises[i],
-                ),
-              ),
-          ],
+                    )
+                  else
+                    for (final plan in plans) ...[
+                      _SavedPlanCard(
+                        plan: plan,
+                        expanded: _isPlanExpanded(plan),
+                        isBusy: _busyPlanId == plan.id,
+                        onToggleExpand: () => _toggleExpanded(plan),
+                        onActivate: () => _activatePlan(plan),
+                        onDelete: () => _deletePlan(plan),
+                        onStartExercise: (key, target) =>
+                            confirmAndStartExercise(
+                          context,
+                          exerciseKey: key,
+                          target: target,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                    ],
+                ],
+              );
+            },
+          ),
         ],
       ),
     );
@@ -338,133 +496,253 @@ class _OptionRow extends StatelessWidget {
   }
 }
 
-class _PlanHeader extends StatelessWidget {
-  final WorkoutScheduleResult result;
-  const _PlanHeader({super.key, required this.result});
+class _SavedPlanCard extends StatelessWidget {
+  final WorkoutScheduleResult plan;
+  final bool expanded;
+  final bool isBusy;
+  final VoidCallback onToggleExpand;
+  final VoidCallback onActivate;
+  final VoidCallback onDelete;
+  final void Function(String exerciseKey, String target) onStartExercise;
+
+  const _SavedPlanCard({
+    required this.plan,
+    required this.expanded,
+    required this.isBusy,
+    required this.onToggleExpand,
+    required this.onActivate,
+    required this.onDelete,
+    required this.onStartExercise,
+  });
 
   @override
   Widget build(BuildContext context) {
     return AppCard(
-      highlight: true,
-      padding: const EdgeInsets.all(18),
-      child: Row(
+      highlight: plan.isActive,
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const IconBadge(icon: Icons.event_available_rounded, filled: true),
-          const SizedBox(width: 14),
-          Expanded(
+          Row(
+            children: [
+              if (plan.isActive)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: AppColors.lime,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: const Text(
+                    'ACTIVE',
+                    style: TextStyle(
+                      color: AppColors.onLime,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 0.4,
+                    ),
+                  ),
+                )
+              else
+                InkWell(
+                  onTap: isBusy ? null : onActivate,
+                  borderRadius: BorderRadius.circular(999),
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: AppColors.surfaceHigh,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: AppColors.lime.withValues(alpha: 0.55),
+                      ),
+                    ),
+                    child: const Text(
+                      'Follow Plan',
+                      style: TextStyle(
+                        color: AppColors.lime,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  '${plan.timeSlot}  ·  ${plan.intensityLevel}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              IconButton(
+                onPressed: isBusy ? null : onDelete,
+                tooltip: 'Delete plan',
+                icon: const Icon(Icons.delete_outline_rounded, size: 20),
+                color: AppColors.danger,
+                visualDensity: VisualDensity.compact,
+              ),
+              IconButton(
+                onPressed: onToggleExpand,
+                tooltip: expanded ? 'Collapse plan' : 'Expand plan',
+                icon: Icon(
+                  expanded
+                      ? Icons.keyboard_arrow_up_rounded
+                      : Icons.keyboard_arrow_down_rounded,
+                ),
+                color: AppColors.textSecondary,
+                visualDensity: VisualDensity.compact,
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          InkWell(
+            onTap: onToggleExpand,
+            borderRadius: BorderRadius.circular(AppRadii.small),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Your Plan',
-                  style: TextStyle(
+                Text(
+                  plan.displayTitle,
+                  style: const TextStyle(
                     color: AppColors.textPrimary,
                     fontSize: 17,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
-                const SizedBox(height: 2),
+                const SizedBox(height: 3),
                 Text(
-                  '${result.scheduledDate}  •  ${result.timeSlot}',
+                  '${plan.scheduledDate}  ·  ${plan.equipmentAvailable ? 'Equipment' : 'Bodyweight'}  ·  ${plan.exercises.length} exercise${plan.exercises.length == 1 ? '' : 's'}',
                   style: const TextStyle(
-                    color: AppColors.textSecondary,
-                    fontSize: 12.5,
+                    color: AppColors.textMuted,
+                    fontSize: 12,
                   ),
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    AppPill(label: result.intensityLevel),
-                    AppPill(
-                      label: result.equipmentAvailable
-                          ? 'Equipment'
-                          : 'Bodyweight',
-                    ),
-                    AppPill(
-                      label: '${result.exercises.length} exercises',
-                    ),
-                    if (result.syncedToCalendar)
-                      const AppPill(
-                        icon: Icons.check_rounded,
-                        label: 'Synced',
-                        filled: true,
-                      ),
-                  ],
                 ),
               ],
             ),
           ),
+          if (expanded) ...[
+            if (plan.coachNote != null && plan.coachNote!.trim().isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0E252E),
+                  borderRadius: BorderRadius.circular(AppRadii.tile),
+                  border: Border.all(
+                    color: const Color(0xFF234D5E),
+                  ),
+                ),
+                child: Text(
+                  'Coach Note: ${plan.coachNote!.trim()}',
+                  style: const TextStyle(
+                    color: Color(0xFFB3DFEC),
+                    fontSize: 12.5,
+                    height: 1.4,
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(height: 12),
+            if (plan.exercises.isEmpty)
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceHigh,
+                  borderRadius: BorderRadius.circular(AppRadii.tile),
+                ),
+                child: const Text(
+                  'Rest or physician review advised due to reported acute pain.',
+                  style: TextStyle(color: AppColors.textSecondary, height: 1.35),
+                ),
+              )
+            else
+              for (final ex in plan.exercises) ...[
+                _SavedExerciseRow(
+                  exercise: ex,
+                  onStart: onStartExercise,
+                ),
+                const SizedBox(height: 8),
+              ],
+          ],
         ],
       ),
     );
   }
 }
 
-class _ExerciseScheduleCard extends StatelessWidget {
-  final int index;
+class _SavedExerciseRow extends StatelessWidget {
   final ScheduledExercise exercise;
+  final void Function(String exerciseKey, String target) onStart;
 
-  const _ExerciseScheduleCard({required this.index, required this.exercise});
+  const _SavedExerciseRow({
+    required this.exercise,
+    required this.onStart,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: AppCard(
-        radius: AppRadii.tile + 2,
-        padding: const EdgeInsets.all(14),
-        child: Row(
-          children: [
-            Container(
-              width: 40,
-              height: 40,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: AppColors.limeTint(),
-                shape: BoxShape.circle,
-              ),
-              child: Text(
-                '$index',
-                style: const TextStyle(
-                  color: AppColors.lime,
-                  fontSize: 16,
-                  fontWeight: FontWeight.w900,
+    final catalog = findCatalogExercise(exercise.exerciseName);
+    final isHold = catalog?.value.isHoldBased ?? false;
+    final unit = isHold ? 'sec' : 'reps';
+    final goal = '${exercise.sets} x ${exercise.reps}${isHold ? 's' : ' reps'}';
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceHigh,
+        borderRadius: BorderRadius.circular(AppRadii.tile),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  exercise.exerciseName,
+                  style: const TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  '${exercise.sets} sets  ×  ${exercise.reps} $unit  ·  ${exercise.estimatedDuration}',
+                  style: const TextStyle(
+                    color: Color(0xFF7EC6E6),
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (catalog != null)
+            Material(
+              color: AppColors.lime,
+              shape: const CircleBorder(),
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                onTap: () => onStart(catalog.key, goal),
+                child: const SizedBox(
+                  width: 36,
+                  height: 36,
+                  child: Icon(
+                    Icons.play_arrow_rounded,
+                    color: AppColors.onLime,
+                    size: 22,
+                  ),
                 ),
               ),
             ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    exercise.exerciseName,
-                    style: const TextStyle(
-                      color: AppColors.textPrimary,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '${exercise.sets} sets  ×  ${exercise.reps} reps',
-                    style: const TextStyle(
-                      color: AppColors.textSecondary,
-                      fontSize: 12.5,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            AppPill(
-              icon: Icons.timer_outlined,
-              label: exercise.estimatedDuration,
-              color: AppColors.textSecondary,
-            ),
-          ],
-        ),
+        ],
       ),
     );
   }

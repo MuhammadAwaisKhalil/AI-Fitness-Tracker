@@ -62,8 +62,11 @@ class PoseSmoother {
         _tracks[name] = _Track(p, now);
       } else {
         final dist = (p - t.pos).distance;
-        // ~0.35 when still, up to 0.9 for fast moves (in frame units).
-        final a = (0.35 + dist * 9).clamp(0.35, 0.9);
+        // Deadband suppresses static micro-jitter (planks), while fast adaptive
+        // alpha tracks real movement tightly without trailing behind ML Kit.
+        final a = dist < 0.004
+            ? 0.25
+            : (0.72 + dist * 10.0).clamp(0.72, 0.98);
         t.pos = Offset.lerp(t.pos, p, a)!;
         t.seen = now;
       }
