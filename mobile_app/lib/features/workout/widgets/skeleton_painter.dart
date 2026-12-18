@@ -72,10 +72,13 @@ class SkeletonPainter extends CustomPainter {
       for (final e in pose.points.entries) e.key: _map(e.value, size),
     };
     final scale = size.shortestSide / 360;
-    final chainSet = chain?.toSet() ?? const <String>{};
+    final c = chain;
+    final String? c0 = c != null && c.isNotEmpty ? c[0] : null;
+    final String? c1 = c != null && c.length > 1 ? c[1] : null;
+    final String? c2 = c != null && c.length > 2 ? c[2] : null;
 
-    bool inChain(String a, String b) =>
-        chainSet.contains(a) && chainSet.contains(b);
+    bool inChainList(String n) => n == c0 || n == c1 || n == c2;
+    bool inChain(String a, String b) => inChainList(a) && inChainList(b);
 
     final shadow = _shadowPaint..strokeWidth = 7 * scale;
     final bone = _bonePaint..strokeWidth = 3.5 * scale;
@@ -107,18 +110,16 @@ class SkeletonPainter extends CustomPainter {
     final dotRing = _dotRingPaint..strokeWidth = 2 * scale;
     for (final name in _jointNames) {
       final p = pts[name];
-      if (p == null || chainSet.contains(name)) continue;
+      if (p == null || inChainList(name)) continue;
       canvas.drawCircle(p, 4 * scale, dotFill);
       canvas.drawCircle(p, 4 * scale, dotRing);
     }
 
     // Measured joint chain: lime joints, angle arc and readout.
-    final c = chain;
-    if (c != null && c.length == 3) {
-      final a = pts[c[0]], v = pts[c[1]], e = pts[c[2]];
-      for (final p in [a, e]) {
-        if (p != null) canvas.drawCircle(p, 6 * scale, _limeFillPaint);
-      }
+    if (c0 != null && c1 != null && c2 != null) {
+      final a = pts[c0], v = pts[c1], e = pts[c2];
+      if (a != null) canvas.drawCircle(a, 6 * scale, _limeFillPaint);
+      if (e != null) canvas.drawCircle(e, 6 * scale, _limeFillPaint);
       if (a != null && v != null && e != null) {
         _drawAngle(canvas, a, v, e, scale);
       }
@@ -165,11 +166,20 @@ class SkeletonPainter extends CustomPainter {
     'right_knee', 'left_ankle', 'right_ankle',
   ];
 
+  static bool _sameChain(List<String>? a, List<String>? b) {
+    if (identical(a, b)) return true;
+    if (a == null || b == null || a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
   @override
   bool shouldRepaint(covariant SkeletonPainter old) =>
       !identical(old.pose, pose) ||
       old.mirror != mirror ||
       old.angle != angle ||
       old.visible != visible ||
-      old.chain?.join() != chain?.join();
+      !_sameChain(old.chain, chain);
 }

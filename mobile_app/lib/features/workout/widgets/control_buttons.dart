@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -13,6 +14,7 @@ import 'hud_overlay.dart';
 class WorkoutBottomBar extends StatelessWidget {
   final RepCounter counter;
   final WorkoutStateMachine stateMachine;
+  final ValueListenable<int> repsListenable;
   final VoidCallback onReset;
   final VoidCallback onFinishSet;
   final bool mocapVisible;
@@ -22,6 +24,7 @@ class WorkoutBottomBar extends StatelessWidget {
     super.key,
     required this.counter,
     required this.stateMachine,
+    required this.repsListenable,
     required this.onReset,
     required this.onFinishSet,
     required this.mocapVisible,
@@ -30,7 +33,6 @@ class WorkoutBottomBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final hasWork = counter.reps > 0;
     final unit = counter.spec.isHoldBased ? 's' : '';
     return Row(
       children: [
@@ -54,10 +56,13 @@ class WorkoutBottomBar extends StatelessWidget {
           },
         ),
         const SizedBox(width: 8),
-        GlassIconButton(
-          icon: Icons.restart_alt_rounded,
-          tooltip: 'Reset set',
-          onPressed: hasWork ? onReset : null,
+        ValueListenableBuilder<int>(
+          valueListenable: repsListenable,
+          builder: (context, reps, _) => GlassIconButton(
+            icon: Icons.restart_alt_rounded,
+            tooltip: 'Reset set',
+            onPressed: reps > 0 ? onReset : null,
+          ),
         ),
         const SizedBox(width: 10),
         Expanded(
@@ -89,24 +94,33 @@ class WorkoutBottomBar extends StatelessWidget {
                         fontWeight: FontWeight.w900,
                       ),
                     ),
-                    if (hasWork) ...[
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: AppColors.onLime.withValues(alpha: 0.15),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          '${counter.reps}$unit',
-                          style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w900,
-                          ),
-                        ),
-                      ),
-                    ],
+                    ValueListenableBuilder<int>(
+                      valueListenable: repsListenable,
+                      builder: (context, reps, _) {
+                        if (reps <= 0) return const SizedBox.shrink();
+                        return Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: AppColors.onLime.withValues(alpha: 0.15),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                '$reps$unit',
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
                   ],
                 ),
               ),

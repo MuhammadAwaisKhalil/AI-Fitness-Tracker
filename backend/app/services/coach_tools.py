@@ -40,9 +40,14 @@ COACH_TOOL_DECLARATIONS = [
     types.FunctionDeclaration(
         name="get_workout_history",
         description=(
-            "Look up the user's logged workouts over the last N days. Returns totals "
-            "(sessions, reps, minutes, calories burned) and the most recent sessions. "
-            "Omit exercise_name to include every exercise."
+            "Purpose: Fetch detailed WorkoutLog records from the database over the last N days.\n"
+            "When to call: Call ONLY when the user asks about a specific exercise filter "
+            "(e.g. 'squats'), a timeframe other than 7 days, calories burned, or individual "
+            "logged session dates. DO NOT call if Hot DB context.last_7d_workouts already "
+            "contains the summary total the user asked for.\n"
+            "Args: days_back (integer 1-365, required), exercise_name (optional string filter).\n"
+            "Response: {days_back, exercise_filter, session_count, total_reps, total_minutes, "
+            "total_calories_burned, recent_sessions[], more_sessions_not_listed}."
         ),
         parameters=_S(
             type=_T.OBJECT,
@@ -62,9 +67,15 @@ COACH_TOOL_DECLARATIONS = [
     types.FunctionDeclaration(
         name="get_nutrition_history",
         description=(
-            "Look up the food and drinks the user logged over the last N days. Returns "
-            "total calories, average calories per logged day, most frequent items, and "
-            "the most recent entries."
+            "Purpose: Fetch logged NutritionLog food and drink entries over the last N days.\n"
+            "When to call: Call ONLY when the user asks what specific foods/drinks they ate, "
+            "most frequent items, or nutrition totals across multiple days (days_back > 1). "
+            "DO NOT call if the user only asks how many calories or entries they logged today "
+            "and Hot DB context.today_nutrition already answers it.\n"
+            "Args: days_back (integer 1-365, required).\n"
+            "Response: {days_back, entry_count, days_with_entries, total_calories, "
+            "average_calories_per_logged_day, most_frequent_items[], recent_entries[], "
+            "more_entries_not_listed}."
         ),
         parameters=_S(
             type=_T.OBJECT,
@@ -80,11 +91,15 @@ COACH_TOOL_DECLARATIONS = [
     types.FunctionDeclaration(
         name="get_workout_schedule",
         description=(
-            "Look up the user's saved workout schedules and active workout plan "
-            "generated in the app's Plan tab, including the currently active plan, "
-            "all saved plans (up to 5), and any schedules in the requested date range. "
-            "Use it when the user asks what to train today, what plan they are "
-            "following, or what exercises are in their saved plans."
+            "Purpose: Fetch the user's active WorkoutSchedule plan, all saved plans (up to 5), "
+            "and date-ranged schedules from the database.\n"
+            "When to call: Call ONLY when the user asks about ALL of their saved plans, "
+            "how many plans they have saved, or schedules on other dates. DO NOT call when the "
+            "user only asks what their active workout plan, exercises, sets/reps, or coach_note "
+            "are, if Hot DB context.active_plan is already present in the prompt.\n"
+            "Args: days_back (integer 0-365, default 0), days_ahead (integer 0-60, default 7).\n"
+            "Response: {today, from_date, to_date, total_saved_plans, active_plan, saved_plans[], "
+            "scheduled_day_count, schedules[]}."
         ),
         parameters=_S(
             type=_T.OBJECT,
@@ -103,9 +118,14 @@ COACH_TOOL_DECLARATIONS = [
     types.FunctionDeclaration(
         name="update_user_profile",
         description=(
-            "Create or update the user's fitness profile. Pass only the fields the user "
-            "gave you. Creating a profile for the first time needs weight_kg, height_cm "
-            "and fitness_goal together."
+            "Purpose: Create or update the user's UserProfile row (weight, height, goal, medical_conditions).\n"
+            "When to call: Call ONLY when the user explicitly requests saving or changing a "
+            "profile field. Never call to read profile data (read User profile context in the "
+            "prompt instead), and never call speculatively from casual conversation.\n"
+            "Args: weight_kg (number 20-400), height_cm (number 50-260), fitness_goal (string), "
+            "medical_conditions (string; 'none' clears).\n"
+            "Response: {status: 'created'|'updated'|'not_saved', profile: {weight_kg, height_cm, "
+            "fitness_goal, medical_conditions}} or {error}."
         ),
         parameters=_S(
             type=_T.OBJECT,
@@ -129,15 +149,18 @@ COACH_TOOL_DECLARATIONS = [
     types.FunctionDeclaration(
         name="log_manual_workout",
         description=(
-            "Log a workout the user did outside the app's camera tracking, such as "
-            "running, swimming, cycling, or gym sets. Needs duration_minutes, reps, or "
-            "both. Estimate calories_burned from the profile if the user did not say."
+            "Purpose: Insert a manual off-camera WorkoutLog row (running, swimming, cycling, gym).\n"
+            "When to call: Call ONLY when the user explicitly asks to log a completed off-camera "
+            "workout. Needs duration_minutes (>= 0.084 min / 5s), reps, or both.\n"
+            "Args: exercise_name (string, required), duration_minutes (number 0.01-600), "
+            "reps (integer 1-10000), calories_burned (integer 0-5000).\n"
+            "Response: {status: 'logged', workout_id, exercise_name, duration_minutes, reps, calories_burned}."
         ),
         parameters=_S(
             type=_T.OBJECT,
             properties={
                 "exercise_name": _S(type=_T.STRING, description="e.g. 'Running' or 'Push-Up'."),
-                "duration_minutes": _S(type=_T.NUMBER, description="Duration in minutes (0.1-600)."),
+                "duration_minutes": _S(type=_T.NUMBER, description="Duration in minutes (0.01-600; >= 0.084 if no reps)."),
                 "reps": _S(type=_T.INTEGER, description="Total repetitions (1-10000)."),
                 "calories_burned": _S(type=_T.INTEGER, description="Calories burned (0-5000)."),
             },
@@ -241,6 +264,15 @@ class CoachToolExecutor:
 
     # -- reads ---------------------------------------------------------------
     def get_workout_history(self, days_back: Any, exercise_name: Any = None) -> dict[str, Any]:
+        """
+        Purpose: Query logged WorkoutLog rows for the user over the last N days.
+        Args:
+            days_back: Integer days (1-365) to look back.
+            exercise_name: Optional partial exercise filter (case-insensitive).
+        Response:
+            Dict with days_back, exercise_filter, session_count, total_reps,
+            total_minutes, total_calories_burned, recent_sessions, more_sessions_not_listed.
+        """
         days, since = _since(days_back)
         name_filter = _text(exercise_name, "exercise_name", 255)
 
@@ -275,6 +307,15 @@ class CoachToolExecutor:
         }
 
     def get_nutrition_history(self, days_back: Any) -> dict[str, Any]:
+        """
+        Purpose: Query logged NutritionLog food/drink entries over the last N days.
+        Args:
+            days_back: Integer days (1-365) to look back.
+        Response:
+            Dict with days_back, entry_count, days_with_entries, total_calories,
+            average_calories_per_logged_day, most_frequent_items, recent_entries,
+            more_entries_not_listed.
+        """
         days, since = _since(days_back)
         rows = self._db.execute(
             select(NutritionLog)
@@ -309,6 +350,15 @@ class CoachToolExecutor:
         }
 
     def get_workout_schedule(self, days_back: Any = 0, days_ahead: Any = 7) -> dict[str, Any]:
+        """
+        Purpose: Fetch active workout plan, all saved plans (up to 5), and date-ranged schedules.
+        Args:
+            days_back: Past days (0-365, default 0) for date-window schedules.
+            days_ahead: Future days (0-60, default 7) for date-window schedules.
+        Response:
+            Dict with today, from_date, to_date, total_saved_plans, active_plan,
+            saved_plans, scheduled_day_count, schedules.
+        """
         back = _number(0 if days_back is None else days_back, "days_back", 0, MAX_DAYS_BACK, integer=True)
         ahead = _number(7 if days_ahead is None else days_ahead, "days_ahead", 0, MAX_DAYS_AHEAD, integer=True)
         today = datetime.now(timezone.utc).date()
@@ -361,6 +411,16 @@ class CoachToolExecutor:
         fitness_goal: Any = None,
         medical_conditions: Any = None,
     ) -> dict[str, Any]:
+        """
+        Purpose: Create or update the signed-in user's UserProfile record.
+        Args:
+            weight_kg: Body weight in kg (20-400).
+            height_cm: Height in cm (50-260).
+            fitness_goal: Goal text (max 255 chars).
+            medical_conditions: Updated injury/medical list ('none' clears).
+        Response:
+            Dict with status ('created' | 'updated' | 'not_saved') and profile fields.
+        """
         weight = _number(weight_kg, "weight_kg", 20, 400)
         height = _number(height_cm, "height_cm", 50, 260)
         goal = _text(fitness_goal, "fitness_goal", 255)
@@ -420,6 +480,16 @@ class CoachToolExecutor:
         reps: Any = None,
         calories_burned: Any = None,
     ) -> dict[str, Any]:
+        """
+        Purpose: Persist an off-camera manual workout into WorkoutLog.
+        Args:
+            exercise_name: Exercise name (required).
+            duration_minutes: Duration in minutes (0.01-600; >= 5s when reps omitted).
+            reps: Rep count (1-10000).
+            calories_burned: Estimated calories burned (0-5000).
+        Response:
+            Dict with status='logged', workout_id, exercise_name, duration_minutes, reps, calories_burned.
+        """
         name = _text(exercise_name, "exercise_name", 255)
         if name is None:
             raise ToolInputError("exercise_name is required.")

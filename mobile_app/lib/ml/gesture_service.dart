@@ -108,7 +108,7 @@ class GestureService {
   static const Duration cooldownDuration = Duration(seconds: 3);
   static const double maxWristSpeed = 0.035;
   static const double maxWristSpeedPerSecond = maxWristSpeed * 30.0;
-  static const int frameThrottleInterval = 6;
+  static const int frameThrottleInterval = 8;
   static const Duration _toastDuration = Duration(milliseconds: 1500);
 
   static const List<String> _defaultLabels = [
@@ -211,10 +211,10 @@ class GestureService {
     }
   }
 
-  /// Processes every 6th camera frame using CPU MediaPipe hand detection.
+  /// Processes every 8th camera frame using CPU MediaPipe hand detection.
   ///
-  /// Returns `true` when this frame was claimed for hand detection so callers
-  /// can schedule BlazePose and hand tracking mutually exclusively.
+  /// Returns `true` when this frame was dispatched for hand detection; callers
+  /// run BlazePose before this so pose tracking never drops a frame.
   bool processFrame(CameraImage image, int sensorOrientation) {
     if (_disposed || !_isAvailable || _handLandmarker == null) return false;
 

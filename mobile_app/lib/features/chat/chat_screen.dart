@@ -30,6 +30,7 @@ class _CoachChatViewState extends State<CoachChatView> {
   final TextEditingController _controller = TextEditingController();
   late final ScrollController _internalScrollController;
   int _lastRenderedCount = 0;
+  int _lastMessageLen = 0;
 
   static const List<String> _quickPrompts = [
     'How do I fix my squat depth?',
@@ -63,12 +64,19 @@ class _CoachChatViewState extends State<CoachChatView> {
     _scrollToBottom();
   }
 
-  void _scrollToBottom() {
+  void _scrollToBottom({bool jump = false}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_activeScrollController.hasClients) {
+      if (!_activeScrollController.hasClients) return;
+      final pos = _activeScrollController.position;
+      if (jump) {
+        // Keep streaming scroll pinned without fighting ongoing animations.
+        if ((pos.maxScrollExtent - pos.pixels) < 160) {
+          _activeScrollController.jumpTo(pos.maxScrollExtent);
+        }
+      } else {
         _activeScrollController.animateTo(
-          _activeScrollController.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 250),
+          pos.maxScrollExtent,
+          duration: const Duration(milliseconds: 220),
           curve: Curves.easeOut,
         );
       }
@@ -79,11 +87,19 @@ class _CoachChatViewState extends State<CoachChatView> {
   Widget build(BuildContext context) {
     final chatProvider = context.watch<ChatProvider>();
     final messages = chatProvider.messages;
+    final lastLen = messages.isEmpty ? 0 : messages.last.text.length;
 
     if (messages.length != _lastRenderedCount) {
       _lastRenderedCount = messages.length;
+      _lastMessageLen = lastLen;
       _scrollToBottom();
+    } else if (lastLen != _lastMessageLen) {
+      _lastMessageLen = lastLen;
+      _scrollToBottom(jump: true);
     }
+
+    final showTypingBubble = chatProvider.isTyping &&
+        (messages.isEmpty || messages.last.isUser || messages.last.text.isEmpty);
 
     return Column(
       children: [
@@ -147,18 +163,18 @@ class _CoachChatViewState extends State<CoachChatView> {
           ),
         ),
 
-        // Typing indicator
+        // Typing indicator (shown until the first streamed token arrives)
         AnimatedSize(
           duration: const Duration(milliseconds: 200),
           curve: Curves.easeOut,
-          child: chatProvider.isTyping
-              ? const Padding(
-                  padding: EdgeInsets.fromLTRB(16, 0, 16, 10),
+          child: showTypingBubble
+              ? Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
                   child: Row(
                     children: [
-                      _CoachAvatar(size: 28),
-                      SizedBox(width: 10),
-                      _TypingBubble(),
+                      const _CoachAvatar(size: 28),
+                      const SizedBox(width: 10),
+                      _TypingBubble(statusText: chatProvider.statusText),
                     ],
                   ),
                 )
@@ -405,6 +421,13 @@ class _MessageBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (!message.isUser &&
+        !message.isError &&
+        message.isStreaming &&
+        message.text.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
     final Color bubbleColor = message.isUser
         ? AppColors.lime
         : message.isError
@@ -501,7 +524,9 @@ class _MessageBubble extends StatelessWidget {
 
 /// Three dots that pulse in turn while the coach is replying.
 class _TypingBubble extends StatefulWidget {
-  const _TypingBubble();
+  final String? statusText;
+
+  const _TypingBubble({this.statusText});
 
   @override
   State<_TypingBubble> createState() => _TypingBubbleState();
@@ -522,8 +547,9 @@ class _TypingBubbleState extends State<_TypingBubble>
 
   @override
   Widget build(BuildContext context) {
+    final status = widget.statusText;
     return Semantics(
-      label: 'Coach is typing',
+      label: status ?? 'Coach is typing',
       liveRegion: true,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
@@ -537,29 +563,47 @@ class _TypingBubbleState extends State<_TypingBubble>
           ),
           border: Border.all(color: AppColors.border),
         ),
-        child: AnimatedBuilder(
-          animation: _ctrl,
-          builder: (context, _) => Row(
-            mainAxisSize: MainAxisSize.min,
-            children: List.generate(3, (i) {
-              // Each dot peaks a third of a cycle after the previous one.
-              final t = ((_ctrl.value - i * 0.18) % 1.0);
-              final pulse = t < 0.5 ? t * 2 : (1 - t) * 2;
-              return Container(
-                margin: EdgeInsets.only(left: i == 0 ? 0 : 5),
-                width: 7,
-                height: 7,
-                decoration: BoxDecoration(
-                  color: Color.lerp(
-                    AppColors.textMuted,
-                    AppColors.lime,
-                    pulse,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AnimatedBuilder(
+              animation: _ctrl,
+              builder: (context, _) => Row(
+                mainAxisSize: MainAxisSize.min,
+                children: List.generate(3, (i) {
+                  // Each dot peaks a third of a cycle after the previous one.
+                  final t = ((_ctrl.value - i * 0.18) % 1.0);
+                  final pulse = t < 0.5 ? t * 2 : (1 - t) * 2;
+                  return Container(
+                    margin: EdgeInsets.only(left: i == 0 ? 0 : 5),
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                      color: Color.lerp(
+                        AppColors.textMuted,
+                        AppColors.lime,
+                        pulse,
+                      ),
+                      shape: BoxShape.circle,
+                    ),
+                  );
+                }),
+              ),
+            ),
+            if (status != null && status.isNotEmpty) ...[
+              const SizedBox(width: 10),
+              Flexible(
+                child: Text(
+                  status,
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w500,
                   ),
-                  shape: BoxShape.circle,
                 ),
-              );
-            }),
-          ),
+              ),
+            ],
+          ],
         ),
       ),
     );

@@ -6,10 +6,12 @@ LLM calls are delegated to `app.services.llm_service`.
 """
 
 import asyncio
+import json
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import StreamingResponse
 from google.genai import errors as genai_errors
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
@@ -28,6 +30,7 @@ from app.services.coach_tools import CoachToolExecutor
 from app.services.llm_service import (
     LLM_DEADLINE_SECONDS,
     chat_with_coach,
+    chat_with_coach_stream,
     evaluate_nutrition,
     generate_schedule_with_notes,
 )
@@ -257,6 +260,26 @@ async def create_workout_schedule(
         ) from exc
     target_date = body.scheduled_date or datetime.now(timezone.utc).date()
 
+    # Lock the user's parent row so concurrent/retried requests serialize cleanly
+    # and can never insert a 6th plan past the 5-plan limit.
+    db.execute(
+        select(User.id).where(User.id == current_user.id).with_for_update()
+    ).scalar_one()
+
+    current_count = db.execute(
+        select(func.count(WorkoutSchedule.id)).where(
+            WorkoutSchedule.user_id == current_user.id
+        )
+    ).scalar_one()
+    if current_count >= MAX_SAVED_PLANS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"You have reached the maximum of {MAX_SAVED_PLANS} saved workout plans. "
+                "Please delete one of your previous plans before generating a new one."
+            ),
+        )
+
     # Enforce at most one active plan per user before inserting the new active plan.
     db.execute(
         update(WorkoutSchedule)
@@ -446,6 +469,89 @@ def delete_workout_schedule(
     return DeleteScheduleResponse(deleted_id=schedule_id, new_active_id=new_active_id)
 
 
+def _build_chat_hot_context(db: Session, user_id: int) -> dict[str, Any]:
+    """Fetch compact hot DB summary (active plan + 7d workouts/nutrition) to skip extra tool hops."""
+    since_7d = datetime.now(timezone.utc) - timedelta(days=7)
+    today_start = datetime.now(timezone.utc).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+
+    active = db.execute(
+        select(WorkoutSchedule).where(
+            WorkoutSchedule.user_id == user_id,
+            WorkoutSchedule.is_active.is_(True),
+        )
+    ).scalar_one_or_none()
+
+    w_rows = list(
+        db.execute(
+            select(WorkoutLog).where(
+                WorkoutLog.user_id == user_id,
+                WorkoutLog.logged_at >= since_7d,
+            )
+        )
+        .scalars()
+        .all()
+    )
+    n_rows = list(
+        db.execute(
+            select(NutritionLog).where(
+                NutritionLog.user_id == user_id,
+                NutritionLog.logged_at >= today_start,
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    return {
+        "active_plan": {
+            "title": active.plan_title or f"{active.intensity_level} {active.time_slot} Plan",
+            "time_slot": active.time_slot,
+            "intensity_level": active.intensity_level,
+            "coach_note": active.coach_note,
+            "exercises": [
+                {
+                    "exercise_name": e.get("exercise_name"),
+                    "sets": e.get("sets"),
+                    "reps": e.get("reps"),
+                    "estimated_duration": e.get("estimated_duration"),
+                }
+                for e in (active.exercises or [])
+                if isinstance(e, dict)
+            ],
+        }
+        if active is not None
+        else None,
+        "last_7d_workouts": {
+            "sessions": len(w_rows),
+            "total_reps": sum(r.reps or 0 for r in w_rows),
+            "total_minutes": round(sum(r.duration_minutes or 0 for r in w_rows), 1),
+            "total_calories_burned": sum(r.calories_burned or 0 for r in w_rows),
+        },
+        "today_nutrition": {
+            "entries": len(n_rows),
+            "total_calories": sum(r.calories for r in n_rows),
+        },
+    }
+
+
+def _load_recent_chat_history(db: Session, user_id: int) -> list[dict[str, str]]:
+    recent_rows = list(
+        reversed(
+            db.execute(
+                select(ChatMessage)
+                .where(ChatMessage.user_id == user_id)
+                .order_by(ChatMessage.timestamp.desc(), ChatMessage.id.desc())
+                .limit(10)
+            )
+            .scalars()
+            .all()
+        )
+    )
+    return [{"role": row.role, "content": row.message_text} for row in recent_rows]
+
+
 @router.post(
     "/chat",
     response_model=ChatResponse,
@@ -459,23 +565,8 @@ async def coach_chat(
 ) -> ChatResponse:
     """Fetch recent conversation history + Hot Context profile, call LLM, and persist turn."""
     profile_context = _build_profile_context(db, current_user.id)
-
-    # Fetch the last 10 messages for this user, then order ascending by timestamp
-    recent_rows = list(
-        reversed(
-            db.execute(
-                select(ChatMessage)
-                .where(ChatMessage.user_id == current_user.id)
-                .order_by(ChatMessage.timestamp.desc(), ChatMessage.id.desc())
-                .limit(10)
-            )
-            .scalars()
-            .all()
-        )
-    )
-    previous_messages = [
-        {"role": row.role, "content": row.message_text} for row in recent_rows
-    ]
+    hot_context = _build_chat_hot_context(db, current_user.id)
+    previous_messages = _load_recent_chat_history(db, current_user.id)
 
     # Tools are bound to the JWT user here, so the model can only touch this user's data.
     # Their writes are flushed, not committed: they are saved by the commit below
@@ -488,6 +579,7 @@ async def coach_chat(
                 body.message,
                 previous_messages,
                 tools,
+                hot_context_summary=hot_context,
             ),
             timeout=LLM_DEADLINE_SECONDS,
         )
@@ -518,3 +610,75 @@ async def coach_chat(
     db.commit()
 
     return ChatResponse(reply=reply)
+
+
+@router.post(
+    "/chat/stream",
+    status_code=status.HTTP_200_OK,
+    summary="Stream AI Fitness Coach response token-by-token (SSE)",
+)
+async def coach_chat_stream(
+    body: ChatRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> StreamingResponse:
+    """Stream AI Coach tokens over Server-Sent Events and commit DB turn upon completion."""
+    profile_context = _build_profile_context(db, current_user.id)
+    hot_context = _build_chat_hot_context(db, current_user.id)
+    previous_messages = _load_recent_chat_history(db, current_user.id)
+    tools = CoachToolExecutor(db, current_user.id)
+
+    async def event_stream():
+        full_reply = ""
+        try:
+            async with asyncio.timeout(LLM_DEADLINE_SECONDS):
+                async for event in chat_with_coach_stream(
+                    profile_context,
+                    body.message,
+                    previous_messages,
+                    tools,
+                    hot_context_summary=hot_context,
+                ):
+                    if event["type"] == "done":
+                        full_reply = event.get("reply", "")
+                    yield f"data: {json.dumps(event)}\n\n"
+
+            if full_reply.strip():
+                db.add_all(
+                    [
+                        ChatMessage(
+                            user_id=current_user.id,
+                            role="user",
+                            message_text=body.message,
+                        ),
+                        ChatMessage(
+                            user_id=current_user.id,
+                            role="model",
+                            message_text=full_reply,
+                        ),
+                    ]
+                )
+                db.commit()
+            else:
+                db.rollback()
+        except asyncio.TimeoutError:
+            db.rollback()
+            yield f"data: {json.dumps({'type': 'error', 'detail': 'The AI Coach took too long to respond. Please try again.'})}\n\n"
+        except genai_errors.APIError as exc:
+            db.rollback()
+            yield f"data: {json.dumps({'type': 'error', 'detail': f'AI Coach temporarily unavailable: {exc.message}'})}\n\n"
+        except Exception as exc:
+            db.rollback()
+            yield f"data: {json.dumps({'type': 'error', 'detail': f'AI Coach stream error: {exc}'})}\n\n"
+        except BaseException:
+            db.rollback()
+            raise
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )

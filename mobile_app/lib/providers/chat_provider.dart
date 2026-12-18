@@ -8,19 +8,21 @@ class CoachChatMessage {
   final bool isUser;
   final DateTime timestamp;
   final bool isError;
+  final bool isStreaming;
 
   const CoachChatMessage({
     required this.text,
     required this.isUser,
     required this.timestamp,
     this.isError = false,
+    this.isStreaming = false,
   });
 }
 
 /// Shared state management for the AI Fitness Coach conversation.
 ///
-/// Preserves chat history and typing status across both the dedicated
-/// [ChatScreen] tab and the global [FloatingChatHead] modal sheet.
+/// Preserves chat history, live token streaming, and typing status across both
+/// the dedicated [ChatScreen] tab and the global [FloatingChatHead] modal sheet.
 class ChatProvider extends ChangeNotifier {
   ChatProvider() {
     _addWelcome();
@@ -41,30 +43,31 @@ class ChatProvider extends ChangeNotifier {
   void reset() {
     _messages.clear();
     _isTyping = false;
+    _statusText = null;
     _lastError = null;
     _addWelcome();
     notifyListeners();
   }
 
-  /// Re-sends the most recent user message after a failed reply.
+  /// Re-sends the most recent user message after a failed reply, clearing any
+  /// trailing error notice or partial interrupted coach draft.
   Future<void> retryLast() async {
     if (_isTyping || _messages.isEmpty || !_messages.last.isError) return;
-    final lastUser = _messages.lastWhere(
-      (m) => m.isUser,
-      orElse: () => _messages.first,
-    );
-    if (!lastUser.isUser) return;
-    _messages.removeLast(); // the error notice
-    _messages.remove(lastUser); // sendMessage adds it back
-    await sendMessage(lastUser.text);
+    final lastUserIndex = _messages.lastIndexWhere((m) => m.isUser);
+    if (lastUserIndex < 0) return;
+    final prompt = _messages[lastUserIndex].text;
+    _messages.removeRange(lastUserIndex, _messages.length);
+    await sendMessage(prompt);
   }
 
   final List<CoachChatMessage> _messages = [];
   bool _isTyping = false;
+  String? _statusText;
   String? _lastError;
 
   List<CoachChatMessage> get messages => List.unmodifiable(_messages);
   bool get isTyping => _isTyping;
+  String? get statusText => _statusText;
   String? get lastError => _lastError;
 
   Future<void> sendMessage(String rawText) async {
@@ -72,6 +75,7 @@ class ChatProvider extends ChangeNotifier {
     if (trimmed.isEmpty || _isTyping) return;
 
     _lastError = null;
+    _statusText = null;
     _messages.add(
       CoachChatMessage(
         text: trimmed,
@@ -79,51 +83,118 @@ class ChatProvider extends ChangeNotifier {
         timestamp: DateTime.now(),
       ),
     );
+
+    final draftIndex = _messages.length;
+    _messages.add(
+      CoachChatMessage(
+        text: '',
+        isUser: false,
+        timestamp: DateTime.now(),
+        isStreaming: true,
+      ),
+    );
     _isTyping = true;
     notifyListeners();
 
+    final buffer = StringBuffer();
+    var receivedDone = false;
+
     try {
-      final reply = await ApiService.instance.sendChatMessage(trimmed);
-      _messages.add(
-        CoachChatMessage(
-          text: reply.isEmpty
-              ? 'I received your message, please try rephrasing.'
-              : reply,
-          isUser: false,
-          timestamp: DateTime.now(),
-        ),
-      );
+      await for (final event in ApiService.instance.streamChatMessage(trimmed)) {
+        switch (event.type) {
+          case ChatStreamEventType.status:
+            _statusText = event.text;
+            notifyListeners();
+          case ChatStreamEventType.delta:
+            buffer.write(event.text);
+            _statusText = null;
+            _messages[draftIndex] = CoachChatMessage(
+              text: buffer.toString(),
+              isUser: false,
+              timestamp: _messages[draftIndex].timestamp,
+              isStreaming: true,
+            );
+            notifyListeners();
+          case ChatStreamEventType.done:
+            receivedDone = true;
+            final finalText =
+                buffer.isNotEmpty ? buffer.toString() : event.text;
+            _messages[draftIndex] = CoachChatMessage(
+              text: finalText.isEmpty
+                  ? 'I received your message, please try rephrasing.'
+                  : finalText,
+              isUser: false,
+              timestamp: _messages[draftIndex].timestamp,
+              isStreaming: false,
+            );
+        }
+      }
+
+      if (!receivedDone) {
+        final partial = buffer.toString();
+        if (partial.isNotEmpty) {
+          _messages[draftIndex] = CoachChatMessage(
+            text: partial,
+            isUser: false,
+            timestamp: _messages[draftIndex].timestamp,
+            isStreaming: false,
+          );
+        } else {
+          _messages.removeAt(draftIndex);
+        }
+      }
     } on ApiException catch (e) {
       _lastError = e.message;
-      _messages.add(
-        CoachChatMessage(
+      if (buffer.isEmpty) {
+        _messages[draftIndex] = CoachChatMessage(
           text: 'Coach unavailable: ${e.message}',
           isUser: false,
           timestamp: DateTime.now(),
           isError: true,
-        ),
-      );
+        );
+      } else {
+        _messages[draftIndex] = CoachChatMessage(
+          text: buffer.toString(),
+          isUser: false,
+          timestamp: _messages[draftIndex].timestamp,
+        );
+        _messages.add(
+          CoachChatMessage(
+            text: 'Stream interrupted: ${e.message}',
+            isUser: false,
+            timestamp: DateTime.now(),
+            isError: true,
+          ),
+        );
+      }
     } catch (e) {
       _lastError = e.toString();
-      _messages.add(
-        CoachChatMessage(
+      if (buffer.isEmpty) {
+        _messages[draftIndex] = CoachChatMessage(
           text: 'Unable to reach AI Coach right now.',
           isUser: false,
           timestamp: DateTime.now(),
           isError: true,
-        ),
-      );
+        );
+      } else {
+        _messages[draftIndex] = CoachChatMessage(
+          text: buffer.toString(),
+          isUser: false,
+          timestamp: _messages[draftIndex].timestamp,
+        );
+        _messages.add(
+          CoachChatMessage(
+            text: 'Connection interrupted before reply finished.',
+            isUser: false,
+            timestamp: DateTime.now(),
+            isError: true,
+          ),
+        );
+      }
     } finally {
       _isTyping = false;
-      notifyListeners();
-    }
-  }
-
-  void clearError() {
-    if (_lastError != null) {
-      _lastError = null;
+      _statusText = null;
       notifyListeners();
     }
   }
 }
-

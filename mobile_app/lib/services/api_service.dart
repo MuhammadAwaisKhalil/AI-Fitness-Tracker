@@ -163,6 +163,16 @@ class WorkoutScheduleResult {
   }
 }
 
+/// Incremental SSE event emitted by `POST /coach/chat/stream`.
+enum ChatStreamEventType { status, delta, done }
+
+class ChatStreamEvent {
+  final ChatStreamEventType type;
+  final String text;
+
+  const ChatStreamEvent(this.type, this.text);
+}
+
 /// Central HTTP service communicating with the FastAPI AI Coach backend.
 ///
 /// Automatically attaches the authenticated user's JWT from [AuthService]
@@ -541,6 +551,67 @@ class ApiService {
       throw const ApiException(408, 'Request timed out. Check your connection.');
     } catch (e) {
       throw ApiException(500, 'Network error: $e');
+    }
+  }
+
+  /// `POST /coach/chat/stream` — streams status and token deltas over SSE.
+  Stream<ChatStreamEvent> streamChatMessage(String message) async* {
+    final client = http.Client();
+    try {
+      final headers = await _authHeaders();
+      final request = http.Request('POST', Uri.parse(ApiConfig.chatStreamUrl))
+        ..headers.addAll(headers)
+        ..headers['Accept'] = 'text/event-stream'
+        ..body = jsonEncode({'message': message});
+
+      final streamed = await client.send(request).timeout(_aiTimeout);
+      if (streamed.statusCode != 200) {
+        final rawBody = await streamed.stream.bytesToString();
+        final fakeRes = http.Response(rawBody, streamed.statusCode);
+        throw ApiException(
+          streamed.statusCode,
+          _extractErrorMessage(fakeRes, 'Coach could not respond right now.'),
+        );
+      }
+
+      await for (final line in streamed.stream
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())) {
+        if (!line.startsWith('data:')) continue;
+        final payload = line.substring(5).trim();
+        if (payload.isEmpty) continue;
+        final data = jsonDecode(payload) as Map<String, dynamic>;
+        final type = data['type'] as String? ?? '';
+        if (type == 'status') {
+          yield ChatStreamEvent(
+            ChatStreamEventType.status,
+            data['text'] as String? ?? '',
+          );
+        } else if (type == 'delta') {
+          yield ChatStreamEvent(
+            ChatStreamEventType.delta,
+            data['text'] as String? ?? '',
+          );
+        } else if (type == 'done') {
+          yield ChatStreamEvent(
+            ChatStreamEventType.done,
+            data['reply'] as String? ?? '',
+          );
+        } else if (type == 'error') {
+          throw ApiException(
+            503,
+            data['detail'] as String? ?? 'Coach could not respond right now.',
+          );
+        }
+      }
+    } on ApiException {
+      rethrow;
+    } on TimeoutException {
+      throw const ApiException(408, 'Request timed out. Check your connection.');
+    } catch (e) {
+      throw ApiException(500, 'Network error: $e');
+    } finally {
+      client.close();
     }
   }
 }

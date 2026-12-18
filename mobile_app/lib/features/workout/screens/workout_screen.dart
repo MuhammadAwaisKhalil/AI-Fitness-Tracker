@@ -66,9 +66,9 @@ class _WorkoutScreenState extends State<WorkoutScreen>
   bool _mocapExpanded = false;
   bool _showMocap = true;
 
-  // Full-screen skeleton overlay (disabled by default in favor of PiP Simulation Box)
+  // Full-screen skeleton overlay
   bool _showSkeleton = true;
-  bool _showSetupTips = true;
+  final ValueNotifier<bool> _showSetupTipsNotifier = ValueNotifier<bool>(true);
 
   // Pre-Workout Countdown (3, 2, 1, GO!)
   int _countdownSeconds = 3;
@@ -85,7 +85,7 @@ class _WorkoutScreenState extends State<WorkoutScreen>
   PoseView _pose = PoseView.empty;
   final ValueNotifier<_PoseFrameState> _poseFrameNotifier =
       ValueNotifier<_PoseFrameState>(const _PoseFrameState());
-  int _lastReps = 0;
+  final ValueNotifier<int> _repsNotifier = ValueNotifier<int>(0);
 
   void _publishPoseFrame([PoseView? nextPose]) {
     if (nextPose != null) _pose = nextPose;
@@ -187,8 +187,8 @@ class _WorkoutScreenState extends State<WorkoutScreen>
         setState(() {
           _selectedExerciseKey = exerciseKey;
           _repCounter.switchExercise(spec);
-          _showSetupTips = true;
-          _lastReps = 0;
+          _showSetupTipsNotifier.value = true;
+          _repsNotifier.value = 0;
           _smoother.reset();
           _publishPoseFrame(PoseView.empty);
         });
@@ -267,6 +267,8 @@ class _WorkoutScreenState extends State<WorkoutScreen>
 
     _disposeController(ctrl);
     _poseFrameNotifier.dispose();
+    _showSetupTipsNotifier.dispose();
+    _repsNotifier.dispose();
     _gestureService.dispose();
     _stateMachine.dispose();
     _poseService.dispose();
@@ -389,21 +391,17 @@ class _WorkoutScreenState extends State<WorkoutScreen>
       CameraImage image, CameraController capturedCtrl) async {
     if (!identical(capturedCtrl, _cameraController)) return;
 
-    var handledByGesture = false;
-    try {
-      handledByGesture = _gestureService.processFrame(
-        image,
-        capturedCtrl.description.sensorOrientation,
-      );
-    } catch (_) {}
-
-    // Mutually exclusive frame scheduling: if MediaPipe HandLandmarker ran on
-    // this frame (every 6th frame), skip BlazePose for this frame.
-    if (handledByGesture) return;
-
-    // Skip pose detection and rep/form feedback while paused so no skeleton
-    // or form recommendations are generated.
-    if (!_stateMachine.isPlaying) return;
+    // Skip pose detection and rep/form feedback while paused/ready, but still
+    // run GestureService so hands-free play/resume responds within <1 second.
+    if (!_stateMachine.isPlaying) {
+      try {
+        _gestureService.processFrame(
+          image,
+          capturedCtrl.description.sensorOrientation,
+        );
+      } catch (_) {}
+      return;
+    }
 
     final inputImage = CameraUtils.inputImageFromCameraImage(
       image: image,
@@ -411,40 +409,45 @@ class _WorkoutScreenState extends State<WorkoutScreen>
       deviceOrientation: DeviceOrientation.portraitUp,
     );
 
-    if (inputImage == null) return;
+    if (inputImage != null) {
+      final result = await _poseService.processImage(inputImage);
 
-    final result = await _poseService.processImage(inputImage);
+      if (!mounted || !identical(capturedCtrl, _cameraController)) return;
+      if (!_stateMachine.isPlaying) return;
 
-    if (!mounted || !identical(capturedCtrl, _cameraController)) return;
-    if (!_stateMachine.isPlaying) return;
+      final upright = uprightImageSize(
+        rawSize: Size(image.width.toDouble(), image.height.toDouble()),
+        sensorOrientation: capturedCtrl.description.sensorOrientation,
+        isAndroid: Platform.isAndroid,
+      );
+      _pose = result.poses.isNotEmpty
+          ? _smoother.updateFromPose(result.poses.first, upright)
+          : _smoother.update(result.joints, upright);
+      _repCounter.update(result.joints);
+      _publishPoseFrame();
 
-    final upright = uprightImageSize(
-      rawSize: Size(image.width.toDouble(), image.height.toDouble()),
-      sensorOrientation: capturedCtrl.description.sensorOrientation,
-      isAndroid: Platform.isAndroid,
-    );
-    _pose = _smoother.update(result.joints, upright);
-    _repCounter.update(result.joints);
-    _publishPoseFrame();
-
-    // Rebuild full WorkoutScreen only on infrequent state transitions
-    // (setup card dismissal or rep count change for WorkoutBottomBar), never per frame.
-    final hideSetupTips = _showSetupTips && _repCounter.stage != 'waiting';
-    final repsChanged = _repCounter.reps != _lastReps;
-    if (hideSetupTips || repsChanged) {
-      setState(() {
-        if (hideSetupTips) _showSetupTips = false;
-        _lastReps = _repCounter.reps;
-      });
+      if (_showSetupTipsNotifier.value && _repCounter.stage != 'waiting') {
+        _showSetupTipsNotifier.value = false;
+      }
+      if (_repCounter.reps != _repsNotifier.value) {
+        _repsNotifier.value = _repCounter.reps;
+      }
     }
+
+    // Dispatch throttled gesture check AFTER pose publishing so BlazePose
+    // never drops frames on gesture intervals.
+    try {
+      _gestureService.processFrame(
+        image,
+        capturedCtrl.description.sensorOrientation,
+      );
+    } catch (_) {}
   }
 
   void _onReset() {
     HapticFeedback.lightImpact();
-    setState(() {
-      _repCounter.reset();
-      _lastReps = 0;
-    });
+    _repCounter.reset();
+    _repsNotifier.value = 0;
     _publishPoseFrame();
   }
 
@@ -476,10 +479,8 @@ class _WorkoutScreenState extends State<WorkoutScreen>
         formScore: _repCounter.formScore,
         caloriesBurned: _repCounter.caloriesBurned,
         onSaved: () {
-          setState(() {
-            _repCounter.reset();
-            _lastReps = 0;
-          });
+          _repCounter.reset();
+          _repsNotifier.value = 0;
           _publishPoseFrame();
         },
       ),
@@ -763,17 +764,22 @@ class _WorkoutScreenState extends State<WorkoutScreen>
                         },
                       ),
                     ),
-                    if (_showSetupTips && !_isCountingDown)
+                    if (!_isCountingDown)
                       Positioned(
                         left: 12,
                         right: 12,
                         top: pad.top + (compact ? 176 : 196),
-                        child: FadeSlideIn(
-                          child: SetupCard(
-                            spec: spec,
-                            onDismiss: () =>
-                                setState(() => _showSetupTips = false),
-                          ),
+                        child: ValueListenableBuilder<bool>(
+                          valueListenable: _showSetupTipsNotifier,
+                          builder: (context, showTips, _) => showTips
+                              ? FadeSlideIn(
+                                  child: SetupCard(
+                                    spec: spec,
+                                    onDismiss: () =>
+                                        _showSetupTipsNotifier.value = false,
+                                  ),
+                                )
+                              : const SizedBox.shrink(),
                         ),
                       ),
                   ],
@@ -830,6 +836,7 @@ class _WorkoutScreenState extends State<WorkoutScreen>
                         WorkoutBottomBar(
                           counter: _repCounter,
                           stateMachine: _stateMachine,
+                          repsListenable: _repsNotifier,
                           onReset: _onReset,
                           onFinishSet: _onFinishSet,
                           mocapVisible: _showMocap,
