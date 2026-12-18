@@ -2,7 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/painting.dart';
 import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart';
 
-import '../ml/pose_service.dart';
+import '../../ml/pose_service.dart';
 
 /// A smoothed pose in normalised coordinates: (0,0) is the top-left of the
 /// upright, un-mirrored camera frame and (1,1) the bottom-right. Painters map
