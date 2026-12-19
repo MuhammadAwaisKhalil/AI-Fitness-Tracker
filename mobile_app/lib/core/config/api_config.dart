@@ -15,6 +15,7 @@ class ApiConfig {
 
   // AI Coach endpoints
   static const String nutritionLogUrl = '$baseUrl/coach/nutrition/log';
+  static const String nutritionPlanUrl = '$baseUrl/coach/nutrition/plan';
   static const String workoutLogUrl = '$baseUrl/coach/workout/log';
   static const String workoutLogsUrl = '$baseUrl/coach/workout/logs';
   static const String scheduleGenerateUrl = '$baseUrl/coach/schedule/generate';
