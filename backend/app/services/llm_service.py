@@ -440,7 +440,7 @@ async def generate_nutrition_plan(
     diet_preference: str | None,
     meals_per_day: int = 4,
 ) -> list[dict[str, Any]]:
-    """Suggest daily meals matching pre-calculated calorie and macro targets."""
+    """Suggest daily meals matching pre-calculated calorie and macro targets, with fallback."""
     client = _get_client()
     payload = {
         "profile_context": profile_context,
@@ -454,20 +454,77 @@ async def generate_nutrition_plan(
         f"Suggest exactly {meals_per_day} meals for one day as a JSON array of objects "
         "with keys: meal_name, description, calories, protein_g, carbs_g, fat_g."
     )
+    config = types.GenerateContentConfig(
+        system_instruction=_NUTRITION_PLAN_SYSTEM_INSTRUCTION,
+        response_mime_type="application/json",
+        response_schema=list[NutritionMealItem],
+    )
+
+    target_kcal = targets.get("calorie_target", 0)
+    last_exc: Exception | None = None
     async with client.aio:
-        response = await client.aio.models.generate_content(
-            model=COACH_MODEL,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                system_instruction=_NUTRITION_PLAN_SYSTEM_INSTRUCTION,
-                response_mime_type="application/json",
-                response_schema=list[NutritionMealItem],
-            ),
-        )
-    if response.parsed is not None:
-        return [item.model_dump() for item in response.parsed]
-    raw_items = json.loads(response.text)
-    return [NutritionMealItem.model_validate(item).model_dump() for item in raw_items]
+        for model_name in SCHEDULE_MODELS:
+            try:
+                response = await asyncio.wait_for(
+                    client.aio.models.generate_content(
+                        model=model_name,
+                        contents=prompt,
+                        config=config,
+                    ),
+                    timeout=PER_MODEL_TIMEOUT_SECONDS,
+                )
+                if response.parsed is not None:
+                    meals = [item.model_dump() for item in response.parsed]
+                else:
+                    raw_items = json.loads(response.text)
+                    meals = [
+                        NutritionMealItem.model_validate(item).model_dump()
+                        for item in raw_items
+                    ]
+
+                # Tightening pass: if total kcal drifted >5% from target, request 1 quick adjustment.
+                summed = sum(m.get("calories", 0) for m in meals)
+                if target_kcal > 0 and abs(summed - target_kcal) / target_kcal > 0.05:
+                    adjust_prompt = (
+                        f"{prompt}\n\nIMPORTANT ADJUSTMENT: Your previous suggestion summed to "
+                        f"{summed} kcal, which is outside 5% of the fixed {target_kcal} kcal target. "
+                        f"Adjust portion sizes so the {meals_per_day} meals sum strictly between "
+                        f"{int(target_kcal * 0.95)} and {int(target_kcal * 1.05)} kcal."
+                    )
+                    try:
+                        retry_resp = await asyncio.wait_for(
+                            client.aio.models.generate_content(
+                                model=model_name,
+                                contents=adjust_prompt,
+                                config=config,
+                            ),
+                            timeout=PER_MODEL_TIMEOUT_SECONDS,
+                        )
+                        if retry_resp.parsed is not None:
+                            retry_meals = [item.model_dump() for item in retry_resp.parsed]
+                        else:
+                            retry_meals = [
+                                NutritionMealItem.model_validate(item).model_dump()
+                                for item in json.loads(retry_resp.text)
+                            ]
+                        retry_sum = sum(m.get("calories", 0) for m in retry_meals)
+                        if abs(retry_sum - target_kcal) < abs(summed - target_kcal):
+                            meals = retry_meals
+                    except (asyncio.TimeoutError, genai_errors.APIError, ValueError):
+                        pass
+
+                return meals
+            except (asyncio.TimeoutError, genai_errors.APIError) as exc:
+                last_exc = exc
+                logger.warning(
+                    "Nutrition plan model %s failed (%s); trying next fallback.",
+                    model_name,
+                    exc,
+                )
+
+    if last_exc is not None:
+        raise last_exc
+    raise RuntimeError("No nutrition plan models configured.")
 
 
 async def _generate_with_tools(

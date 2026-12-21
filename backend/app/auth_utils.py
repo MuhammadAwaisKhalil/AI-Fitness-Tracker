@@ -6,6 +6,7 @@ Production-grade authentication utilities.
 - OAuth2 scheme: FastAPI dependency for protected routes
 """
 
+import logging
 import os
 from datetime import datetime, timedelta, timezone
 
@@ -20,11 +21,33 @@ from app.db.database import get_db
 
 load_dotenv()
 
+logger = logging.getLogger(__name__)
+
 # ── Configuration from .env ──────────────────────────────────────────────────
 JWT_SECRET_KEY = os.environ.get("JWT_SECRET_KEY", "CHANGE-ME-IN-PRODUCTION")
 JWT_ALGORITHM = os.environ.get("JWT_ALGORITHM", "HS256")
-JWT_EXPIRE_MINUTES = int(os.environ.get("JWT_EXPIRE_MINUTES", "60"))
+JWT_EXPIRE_MINUTES = int(os.environ.get("JWT_EXPIRE_MINUTES", "10080"))  # 7 days
 PASSWORD_PEPPER = os.environ.get("PASSWORD_PEPPER", "")
+
+
+def validate_security_config() -> None:
+    """Validate critical auth/secret settings on server startup."""
+    env = os.environ.get("ENVIRONMENT", "development").strip().lower()
+    is_prod = env in {"prod", "production"}
+    weak_jwt = JWT_SECRET_KEY == "CHANGE-ME-IN-PRODUCTION" or len(JWT_SECRET_KEY) < 32
+    google_id = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
+
+    if weak_jwt:
+        msg = "JWT_SECRET_KEY is default or shorter than 32 characters."
+        if is_prod:
+            raise RuntimeError(f"Refusing to start in production: {msg}")
+        logger.warning("Security config warning: %s", msg)
+
+    if not google_id:
+        msg = "GOOGLE_CLIENT_ID is not set; Google Sign-In will return 503."
+        if is_prod:
+            raise RuntimeError(f"Refusing to start in production: {msg}")
+        logger.warning("Security config warning: %s", msg)
 
 
 # ── OAuth2 Scheme ────────────────────────────────────────────────────────────

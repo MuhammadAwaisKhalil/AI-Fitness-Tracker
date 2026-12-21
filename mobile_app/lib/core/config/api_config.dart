@@ -3,9 +3,13 @@
 /// During development, point to your local FastAPI server.
 /// In production, replace with your deployed backend URL.
 class ApiConfig {
-  // For Android emulator use 10.0.2.2, for physical device use your PC's local IP
-  // For iOS simulator use localhost
-  static const String baseUrl = 'http://10.7.37.60:8000';
+  // Override at build time for deployed backends:
+  //   flutter build apk --release --dart-define=API_BASE_URL=https://your-api.onrender.com
+  // Defaults to local LAN server for development.
+  static const String baseUrl = String.fromEnvironment(
+    'API_BASE_URL',
+    defaultValue: 'http://10.7.37.60:8000',
+  );
   
   // Auth endpoints
   static const String signupUrl = '$baseUrl/user/signup';

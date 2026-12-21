@@ -446,6 +446,31 @@ class ApiService {
     }
   }
 
+  /// `DELETE /coach/nutrition/plan`
+  Future<void> deleteNutritionPlan() async {
+    try {
+      final headers = await _authHeaders();
+      final response = await http
+          .delete(Uri.parse(ApiConfig.nutritionPlanUrl), headers: headers)
+          .timeout(_timeout);
+
+      if (response.statusCode == 200 || response.statusCode == 404) {
+        return;
+      }
+
+      throw ApiException(
+        response.statusCode,
+        _extractErrorMessage(response, 'Failed to delete nutrition plan.'),
+      );
+    } on ApiException {
+      rethrow;
+    } on TimeoutException {
+      throw const ApiException(408, 'Request timed out. Check your connection.');
+    } catch (e) {
+      throw ApiException(500, 'Network error: $e');
+    }
+  }
+
   /// `POST /coach/workout/log`
   ///
   /// Saves a finished camera-tracked set on the server so the AI Coach can

@@ -176,8 +176,14 @@ COACH_TOOL_DECLARATIONS = [
     types.FunctionDeclaration(
         name="get_nutrition_plan",
         description=(
-            "Fetch the user's latest saved daily nutrition plan, including their "
-            "fixed calorie and macro targets and planned meals."
+            "Purpose: Fetch the user's saved daily NutritionPlan (BMR, TDEE, fixed calorie/macro "
+            "targets, and full suggested meals list).\n"
+            "When to call: Call ONLY when the user asks about their suggested meals, meal breakdown, "
+            "BMR/TDEE, or full nutrition plan details. DO NOT call when they only ask for their "
+            "calorie or macro targets if Hot DB context.nutrition_plan is already present.\n"
+            "Args: none.\n"
+            "Response: {has_plan, goal, activity_level, diet_preference, bmr, tdee, calorie_target, "
+            "protein_g, carbs_g, fat_g, meals[], created_at}."
         ),
     ),
 ]
@@ -421,6 +427,13 @@ class CoachToolExecutor:
         }
 
     def get_nutrition_plan(self) -> dict[str, Any]:
+        """
+        Purpose: Fetch the signed-in user's saved daily NutritionPlan (if any).
+        Args:
+            None.
+        Response:
+            Dict with has_plan, BMR/TDEE/calorie/macro targets, and suggested meals.
+        """
         plan = (
             self._db.execute(
                 select(NutritionPlan)

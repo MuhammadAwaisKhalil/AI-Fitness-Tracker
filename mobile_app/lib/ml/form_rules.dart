@@ -39,6 +39,32 @@ bool? isBodyHorizontal(Map<String, dynamic> joints, String side) {
   return _fromVertical(pts[0], pts[1]) > 55;
 }
 
+/// Checks whether the user's legs are visible and spread wide (jumping jacks),
+/// using ankle separation relative to hip/shoulder width with a knee fallback.
+({bool visible, bool wide}) legSpreadCheck(Map<String, dynamic> joints) {
+  final hips = _points(joints, ['left_hip', 'right_hip']);
+  final shoulders = _points(joints, ['left_shoulder', 'right_shoulder']);
+  final hipW = hips != null ? (hips[0].x - hips[1].x).abs() : 0.0;
+  final shoulderW =
+      shoulders != null ? (shoulders[0].x - shoulders[1].x).abs() : 0.0;
+  final refW = math.max(hipW, shoulderW * 0.65);
+  if (refW < 1.0) return (visible: false, wide: false);
+
+  final ankles = _points(joints, ['left_ankle', 'right_ankle']);
+  if (ankles != null) {
+    final spread = (ankles[0].x - ankles[1].x).abs();
+    return (visible: true, wide: spread / refW >= 1.45);
+  }
+
+  final knees = _points(joints, ['left_knee', 'right_knee']);
+  if (knees != null) {
+    final spread = (knees[0].x - knees[1].x).abs();
+    return (visible: true, wide: spread / refW >= 1.25);
+  }
+
+  return (visible: false, wide: false);
+}
+
 /// Checks that shoulder, hip and ankle form a straight line, and says which
 /// way the hips are off: sagging below the line or piked above it.
 String? _bodyLineCheck(
@@ -226,6 +252,7 @@ final ExerciseSpec jumpingJacks = ExerciseSpec(
   metValue: 8.5,
   setupInstruction: 'Step 8-10 feet back so your full body from head to feet is in view',
   visualCue: 'Synchronize arm overhead clapping with wide foot jumps',
+  requireLegSpread: true,
 );
 
 final ExerciseSpec highKnees = ExerciseSpec(

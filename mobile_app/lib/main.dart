@@ -38,7 +38,7 @@ class AiFitnessTrackerApp extends StatelessWidget {
     return ChangeNotifierProvider(
       create: (_) => ChatProvider(),
       child: MaterialApp(
-        title: 'AI Fitness Tracker',
+        title: 'FitCheck',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.dark,
         builder: (context, child) {

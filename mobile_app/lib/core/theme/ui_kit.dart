@@ -60,7 +60,7 @@ class BrandMark extends StatelessWidget {
             builder: (_, t, __) => tile(t),
           )
         : tile(1);
-    return Semantics(label: 'AI Fitness Coach logo', image: true, child: mark);
+    return Semantics(label: 'FitCheck logo', image: true, child: mark);
   }
 }
 
@@ -161,7 +161,7 @@ class BrandMarkPainter extends CustomPainter {
       old.progress != progress || old.color != color;
 }
 
-/// Logo mark plus the two-line "AI FITNESS / COACH" word mark.
+/// Logo mark plus the "FitCheck / AI COACH" word mark.
 class BrandLockup extends StatelessWidget {
   final double markSize;
 
@@ -180,30 +180,30 @@ class BrandLockup extends StatelessWidget {
             RichText(
               text: const TextSpan(
                 style: TextStyle(
-                  fontSize: 17,
+                  fontSize: 19,
                   fontWeight: FontWeight.w900,
-                  letterSpacing: 0.3,
+                  letterSpacing: 0.2,
                   height: 1.05,
                 ),
                 children: [
                   TextSpan(
-                    text: 'AI',
+                    text: 'Fit',
                     style: TextStyle(color: AppColors.textPrimary),
                   ),
                   TextSpan(
-                    text: 'FITNESS',
+                    text: 'Check',
                     style: TextStyle(color: AppColors.lime),
                   ),
                 ],
               ),
             ),
             const Text(
-              'COACH',
+              'AI COACH',
               style: TextStyle(
                 color: AppColors.textSecondary,
-                fontSize: 10.5,
+                fontSize: 10,
                 fontWeight: FontWeight.w700,
-                letterSpacing: 3.2,
+                letterSpacing: 3.0,
                 height: 1.3,
               ),
             ),

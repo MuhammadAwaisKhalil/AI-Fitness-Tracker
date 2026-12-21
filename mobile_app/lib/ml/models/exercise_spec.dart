@@ -102,6 +102,12 @@ class ExerciseSpec {
   /// only count while the body is roughly horizontal.
   final bool horizontalBody;
 
+  /// Exercise requires legs to spread wide during the rep (jumping jacks).
+  final bool requireLegSpread;
+
+  /// Feedback shown when arms reach full range without spreading legs.
+  final String legSpreadMsg;
+
   /// Spoken/shown when full range is reached, before returning.
   final String depthMsg;
 
@@ -122,6 +128,8 @@ class ExerciseSpec {
     this.trackBothSides = false,
     this.countEachSide = false,
     this.horizontalBody = false,
+    this.requireLegSpread = false,
+    this.legSpreadMsg = 'Jump your feet wide as you raise your arms',
     this.depthMsg = 'Full range! Now back to start',
   });
 

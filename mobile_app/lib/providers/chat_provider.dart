@@ -32,7 +32,7 @@ class ChatProvider extends ChangeNotifier {
     _messages.add(
       CoachChatMessage(
         text:
-            'Hello! I am your AI Fitness & Biomechanics Coach. Ask me about your workouts, nutrition, or recovery!',
+            'Hello! I am FitCheck, your AI Fitness & Biomechanics Coach. Ask me about your workouts, nutrition, or recovery!',
         isUser: false,
         timestamp: DateTime.now(),
       ),

@@ -40,6 +40,7 @@ from app.services.nutrition_service import calculate_nutrition_targets, plan_blo
 from app.utils.schemas import (
     ChatRequest,
     ChatResponse,
+    DeleteNutritionPlanResponse,
     DeleteScheduleResponse,
     NutritionLogRequest,
     NutritionLogResponse,
@@ -495,7 +496,21 @@ async def create_nutrition_plan(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> NutritionPlan:
-    """Compute nutrition targets from resolved profile inputs, suggest meals via LLM, and save."""
+    """Compute nutrition targets from resolved profile inputs, suggest meals via LLM, and save (max 1 plan)."""
+    existing_count = db.execute(
+        select(func.count(NutritionPlan.id)).where(
+            NutritionPlan.user_id == current_user.id
+        )
+    ).scalar_one()
+    if existing_count >= 1:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "You can only save 1 daily nutrition plan. "
+                "Please delete your current plan before generating a new one."
+            ),
+        )
+
     profile = db.execute(
         select(UserProfile).where(UserProfile.user_id == current_user.id)
     ).scalar_one_or_none()
@@ -588,6 +603,24 @@ async def create_nutrition_plan(
             detail="The AI Nutrition Plan service returned no meals. Please try again.",
         )
 
+    # Serialize concurrent nutrition plan creations per user so no 2nd plan can enter.
+    db.execute(
+        select(User.id).where(User.id == current_user.id).with_for_update()
+    ).scalar_one()
+    current_count = db.execute(
+        select(func.count(NutritionPlan.id)).where(
+            NutritionPlan.user_id == current_user.id
+        )
+    ).scalar_one()
+    if current_count >= 1:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "You can only save 1 daily nutrition plan. "
+                "Please delete your current plan before generating a new one."
+            ),
+        )
+
     if profile is None:
         profile = UserProfile(
             user_id=current_user.id,
@@ -655,8 +688,36 @@ def get_latest_nutrition_plan(
     return plan
 
 
+@router.delete(
+    "/nutrition/plan",
+    response_model=DeleteNutritionPlanResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Delete the user's saved daily nutrition plan",
+)
+def delete_nutrition_plan(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> DeleteNutritionPlanResponse:
+    """Delete the user's single saved daily nutrition plan."""
+    plan = db.execute(
+        select(NutritionPlan)
+        .where(NutritionPlan.user_id == current_user.id)
+        .order_by(NutritionPlan.created_at.desc(), NutritionPlan.id.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    if plan is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No nutrition plan found to delete.",
+        )
+    deleted_id = plan.id
+    db.delete(plan)
+    db.commit()
+    return DeleteNutritionPlanResponse(deleted_id=deleted_id)
+
+
 def _build_chat_hot_context(db: Session, user_id: int) -> dict[str, Any]:
-    """Fetch compact hot DB summary (active plan + 7d workouts/nutrition) to skip extra tool hops."""
+    """Fetch compact hot DB summary (active plan + nutrition plan + 7d activity) to skip extra tool hops."""
     since_7d = datetime.now(timezone.utc) - timedelta(days=7)
     today_start = datetime.now(timezone.utc).replace(
         hour=0, minute=0, second=0, microsecond=0
@@ -667,6 +728,13 @@ def _build_chat_hot_context(db: Session, user_id: int) -> dict[str, Any]:
             WorkoutSchedule.user_id == user_id,
             WorkoutSchedule.is_active.is_(True),
         )
+    ).scalar_one_or_none()
+
+    nutrition_plan = db.execute(
+        select(NutritionPlan)
+        .where(NutritionPlan.user_id == user_id)
+        .order_by(NutritionPlan.created_at.desc(), NutritionPlan.id.desc())
+        .limit(1)
     ).scalar_one_or_none()
 
     w_rows = list(
@@ -719,6 +787,15 @@ def _build_chat_hot_context(db: Session, user_id: int) -> dict[str, Any]:
             "entries": len(n_rows),
             "total_calories": sum(r.calories for r in n_rows),
         },
+        "nutrition_plan": {
+            "goal": nutrition_plan.goal,
+            "calorie_target": nutrition_plan.calorie_target,
+            "protein_g": nutrition_plan.protein_g,
+            "carbs_g": nutrition_plan.carbs_g,
+            "fat_g": nutrition_plan.fat_g,
+        }
+        if nutrition_plan is not None
+        else None,
     }
 
 

@@ -132,6 +132,12 @@ def google_login(
     If the user doesn't exist, a new account is created automatically
     with auth_provider='google' and no password.
     """
+    if not GOOGLE_CLIENT_ID:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Google Sign-In is not configured on this server.",
+        )
+
     try:
         idinfo = google_id_token.verify_oauth2_token(
             body.id_token,
@@ -184,7 +190,7 @@ def google_login(
     )
 
 
-# ── GET /me (protected) ──────────────────────────────────────────────────────
+# ── GET /me & POST /refresh (protected) ──────────────────────────────────────
 @router.get(
     "/me",
     response_model=UserProfile,
@@ -194,6 +200,21 @@ def get_me(current_user: User = Depends(get_current_user)) -> UserProfile:
     """Returns the authenticated user's profile."""
     return UserProfile(
         id=current_user.id,
+        email=current_user.email,
+        auth_provider=current_user.auth_provider,
+    )
+
+
+@router.post(
+    "/refresh",
+    response_model=TokenResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Issue a fresh JWT bearer token for the authenticated user",
+)
+def refresh_token(current_user: User = Depends(get_current_user)) -> TokenResponse:
+    """Renews an active user's JWT before expiry."""
+    return TokenResponse(
+        access_token=create_access_token(current_user.email),
         email=current_user.email,
         auth_provider=current_user.auth_provider,
     )

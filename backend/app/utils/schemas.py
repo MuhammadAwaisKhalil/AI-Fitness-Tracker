@@ -172,6 +172,12 @@ class DeleteScheduleResponse(BaseModel):
     new_active_id: Optional[int] = None
 
 
+class DeleteNutritionPlanResponse(BaseModel):
+    """Response body for DELETE /coach/nutrition/plan."""
+
+    deleted_id: int
+
+
 class WorkoutLogRequest(BaseModel):
     """Request body for POST /coach/workout/log (e.g. a camera-tracked set from the app)."""
 
