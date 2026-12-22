@@ -15,6 +15,8 @@ import '../../../ml/gesture_service.dart';
 import '../../../ml/models/exercise_spec.dart';
 import '../../../ml/pose_service.dart';
 import '../../../ml/rep_counter.dart';
+import '../../auth/services/auth_service.dart';
+import '../../../services/api_service.dart';
 import '../workout_state_machine.dart';
 import '../widgets/control_buttons.dart';
 import '../widgets/hud_overlay.dart';
@@ -110,6 +112,13 @@ class _WorkoutScreenState extends State<WorkoutScreen>
     _selectedExerciseKey = widget.initialExerciseKey;
     _poseService = PoseService();
     _repCounter = RepCounter(exercises[_selectedExerciseKey] ?? exercises['1']!);
+    if (AuthService.instance.isLoggedIn) {
+      ApiService.instance.fetchUserProfile().then((prof) {
+        if (mounted && prof.weightKg != null && prof.weightKg! > 0) {
+          _repCounter.userWeightKg = prof.weightKg!;
+        }
+      }).catchError((_) {});
+    }
     _stateMachine = WorkoutStateMachine(
       exerciseKeys: exercises.keys.toList(),
       initialExerciseKey: _selectedExerciseKey,

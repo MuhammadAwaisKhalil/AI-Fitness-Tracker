@@ -67,9 +67,54 @@ void main() {
     expect(todayPlan.exercises.single.target, 30);
   });
 
-  test('weekly goal reflects plan coverage plus +2% extra bonus capped at +15%', () {
-    // Monday of a deterministic week (not today, so starter split governs all 7 days cleanly).
-    final monday = DateTime(2026, 3, 2); // Mon..Fri have starter exercises, Sat/Sun rest
+  test('zero-plan week has no fake goals or progress', () {
+    final monday = DateTime(2026, 3, 2);
+    final summary = PlanStore.instance.weeklyGoalFor(monday, const []);
+    expect(summary.plannedDaysCount, 0);
+    expect(summary.completedDaysCount, 0);
+    expect(summary.baseCoverage, 0.0);
+    expect(summary.extraBonus, 0.0);
+    expect(summary.progress, 0.0);
+    expect(summary.totalSessionsCount, 0);
+  });
+
+  test('weekly goal reflects explicit AI plan coverage plus +2% extra bonus capped at +15%', () {
+    final monday = DateTime(2026, 3, 2);
+    final plans = <WorkoutScheduleResult>[
+      for (var d = 0; d < 5; d++)
+        WorkoutScheduleResult(
+          id: 100 + d,
+          scheduledDate:
+              '2026-03-${(monday.day + d).toString().padLeft(2, '0')}',
+          timeSlot: 'Morning',
+          intensityLevel: 'Beginner',
+          equipmentAvailable: false,
+          isActive: d == 0,
+          exercises: const [
+            ScheduledExercise(
+              exerciseName: 'Squat',
+              sets: 3,
+              reps: 12,
+              estimatedDuration: '6 min',
+            ),
+            ScheduledExercise(
+              exerciseName: 'Push-Up',
+              sets: 3,
+              reps: 10,
+              estimatedDuration: '6 min',
+            ),
+            ScheduledExercise(
+              exerciseName: 'Plank',
+              sets: 2,
+              reps: 30,
+              estimatedDuration: '2 min',
+            ),
+          ],
+          syncedToCalendar: false,
+        ),
+    ];
+    PlanStore.instance.setPlansForTest(plans);
+
     final sessions = <WorkoutSession>[
       // Complete Day 1 (Squat 36, Push-Up 30, Plank 60) -> 1 of 5 planned days = 20%
       _session('Squat', 36, monday.add(const Duration(hours: 9))),
@@ -77,7 +122,7 @@ void main() {
       _session('Plank', 60, monday.add(const Duration(hours: 9, minutes: 10)), secs: 60),
       // Extra exercise not in Day 1 plan -> +2% bonus
       _session('Jumping Jacks', 25, monday.add(const Duration(hours: 9, minutes: 15))),
-      // Extra exercise on Saturday (rest day) -> +2% bonus
+      // Extra exercise on Saturday (no plan) -> +2% bonus
       _session('High Knees', 40, monday.add(const Duration(days: 5, hours: 10))),
     ];
 

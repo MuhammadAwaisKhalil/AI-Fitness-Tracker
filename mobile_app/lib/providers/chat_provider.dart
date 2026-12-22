@@ -21,32 +21,88 @@ class CoachChatMessage {
 
 /// Shared state management for the AI Fitness Coach conversation.
 ///
-/// Preserves chat history, live token streaming, and typing status across both
-/// the dedicated [ChatScreen] tab and the global [FloatingChatHead] modal sheet.
+/// Preserves the latest 5 chat messages, live token streaming, and typing
+/// status across both the dedicated [ChatScreen] tab and the global
+/// [FloatingChatHead] modal sheet.
 class ChatProvider extends ChangeNotifier {
-  ChatProvider() {
-    _addWelcome();
+  static const int maxPersistedMessages = 5;
+
+  bool _historyLoaded = false;
+  bool _isLoadingHistory = false;
+  final List<CoachChatMessage> _messages = [];
+  bool _isTyping = false;
+  String? _statusText;
+  String? _lastError;
+
+  List<CoachChatMessage> get messages => List.unmodifiable(_messages);
+  bool get isTyping => _isTyping;
+  bool get isLoadingHistory => _isLoadingHistory;
+  String? get statusText => _statusText;
+  String? get lastError => _lastError;
+
+  /// Loads up to the latest 5 persisted messages from the backend for
+  /// returning users. New users start with a blank conversation.
+  Future<void> loadHistory({bool force = false}) async {
+    if (_isLoadingHistory || _isTyping) return;
+    if (_historyLoaded && !force) return;
+
+    _isLoadingHistory = true;
+    notifyListeners();
+    try {
+      final items = await ApiService.instance.fetchChatHistory(
+        limit: maxPersistedMessages,
+      );
+      if (_isTyping) return;
+      _messages
+        ..clear()
+        ..addAll(
+          items.map(
+            (m) => CoachChatMessage(
+              text: m.messageText,
+              isUser: m.role == 'user',
+              timestamp: m.timestamp,
+            ),
+          ),
+        );
+      _historyLoaded = true;
+      _lastError = null;
+    } on ApiException {
+      // Keep UI usable even if offline; user can retry or send a new message.
+    } catch (_) {
+      // Ignore transient load failures.
+    } finally {
+      _isLoadingHistory = false;
+      notifyListeners();
+    }
   }
 
-  void _addWelcome() {
-    _messages.add(
-      CoachChatMessage(
-        text:
-            'Hello! I am FitCheck, your AI Fitness & Biomechanics Coach. Ask me about your workouts, nutrition, or recovery!',
-        isUser: false,
-        timestamp: DateTime.now(),
-      ),
-    );
+  /// Wipes both the visible chat messages and the backend LLM conversation
+  /// context (`DELETE /coach/chat/history`).
+  Future<void> clearHistoryAndContext() async {
+    if (_isTyping) return;
+    await ApiService.instance.clearChatHistory();
+    _messages.clear();
+    _historyLoaded = true;
+    _statusText = null;
+    _lastError = null;
+    notifyListeners();
   }
 
-  /// Clears the conversation (used on log out so the next account starts fresh).
+  /// Clears local conversation state (used on log out so the next account starts fresh).
   void reset() {
     _messages.clear();
+    _historyLoaded = false;
+    _isLoadingHistory = false;
     _isTyping = false;
     _statusText = null;
     _lastError = null;
-    _addWelcome();
     notifyListeners();
+  }
+
+  void _trimToWindow() {
+    if (_messages.length > maxPersistedMessages) {
+      _messages.removeRange(0, _messages.length - maxPersistedMessages);
+    }
   }
 
   /// Re-sends the most recent user message after a failed reply, clearing any
@@ -59,16 +115,6 @@ class ChatProvider extends ChangeNotifier {
     _messages.removeRange(lastUserIndex, _messages.length);
     await sendMessage(prompt);
   }
-
-  final List<CoachChatMessage> _messages = [];
-  bool _isTyping = false;
-  String? _statusText;
-  String? _lastError;
-
-  List<CoachChatMessage> get messages => List.unmodifiable(_messages);
-  bool get isTyping => _isTyping;
-  String? get statusText => _statusText;
-  String? get lastError => _lastError;
 
   Future<void> sendMessage(String rawText) async {
     final trimmed = rawText.trim();
@@ -194,6 +240,7 @@ class ChatProvider extends ChangeNotifier {
     } finally {
       _isTyping = false;
       _statusText = null;
+      _trimToWindow();
       notifyListeners();
     }
   }

@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../providers/chat_provider.dart';
+import '../auth/services/auth_service.dart';
 
 /// Shared conversational AI Fitness Coach widget.
 ///
@@ -46,6 +47,12 @@ class _CoachChatViewState extends State<CoachChatView> {
   void initState() {
     super.initState();
     _internalScrollController = ScrollController();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (AuthService.instance.isLoggedIn) {
+        context.read<ChatProvider>().loadHistory();
+      }
+    });
   }
 
   @override
@@ -151,16 +158,49 @@ class _CoachChatViewState extends State<CoachChatView> {
           ),
         ),
 
-        // Message bubbles
+        // Message bubbles (or clean empty state for new/cleared chats)
         Expanded(
-          child: ListView.builder(
-            controller: _activeScrollController,
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
-            itemCount: messages.length,
-            itemBuilder: (context, index) {
-              return _MessageBubble(message: messages[index]);
-            },
-          ),
+          child: messages.isEmpty && !chatProvider.isTyping
+              ? Center(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(28),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const _CoachAvatar(size: 56),
+                        const SizedBox(height: 16),
+                        const Text(
+                          'Start a conversation',
+                          style: TextStyle(
+                            color: AppColors.textPrimary,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          chatProvider.isLoadingHistory
+                              ? 'Loading your recent messages...'
+                              : 'Ask FitCheck about workouts, form, or nutrition. Up to the last 5 messages are kept.',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: AppColors.textSecondary,
+                            fontSize: 13.5,
+                            height: 1.4,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              : ListView.builder(
+                  controller: _activeScrollController,
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+                  itemCount: messages.length,
+                  itemBuilder: (context, index) {
+                    return _MessageBubble(message: messages[index]);
+                  },
+                ),
         ),
 
         // Typing indicator (shown until the first streamed token arrives)
@@ -284,6 +324,7 @@ class ChatScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chat = context.watch<ChatProvider>();
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
@@ -322,8 +363,56 @@ class ChatScreen extends StatelessWidget {
             ),
           ],
         ),
+        actions: [
+          IconButton(
+            tooltip: 'Clear chat & context',
+            onPressed: chat.isTyping || chat.messages.isEmpty
+                ? null
+                : () => _confirmClearChat(context),
+            icon: const Icon(Icons.delete_sweep_outlined),
+          ),
+          const SizedBox(width: 6),
+        ],
       ),
       body: const CoachChatView(),
+    );
+  }
+}
+
+Future<void> _confirmClearChat(BuildContext context) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Clear chat & context?'),
+      content: const Text(
+        'This deletes your visible messages and resets what the AI Coach '
+        'remembers from this conversation.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, false),
+          style: TextButton.styleFrom(foregroundColor: AppColors.textSecondary),
+          child: const Text('Cancel'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, true),
+          style: TextButton.styleFrom(foregroundColor: AppColors.danger),
+          child: const Text('Clear'),
+        ),
+      ],
+    ),
+  );
+  if (ok != true || !context.mounted) return;
+  try {
+    await context.read<ChatProvider>().clearHistoryAndContext();
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Chat history cleared')),
+    );
+  } catch (e) {
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Could not clear chat: $e')),
     );
   }
 }
@@ -398,6 +487,18 @@ class _ModalHeader extends StatelessWidget {
                     color: AppColors.textPrimary,
                     fontSize: 17,
                     fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              Consumer<ChatProvider>(
+                builder: (ctx, chat, _) => IconButton(
+                  tooltip: 'Clear chat & context',
+                  onPressed: chat.isTyping || chat.messages.isEmpty
+                      ? null
+                      : () => _confirmClearChat(ctx),
+                  icon: const Icon(
+                    Icons.delete_sweep_outlined,
+                    color: AppColors.textSecondary,
                   ),
                 ),
               ),

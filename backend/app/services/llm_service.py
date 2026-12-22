@@ -424,6 +424,9 @@ _NUTRITION_PLAN_SYSTEM_INSTRUCTION = (
     "You are a nutrition coach, NOT a doctor. You suggest daily meal plans to hit exact "
     "pre-calculated nutrition targets. The given calorie and macro targets are fixed and "
     "must NEVER be changed or recalculated. Your ONLY job is to suggest realistic meals. "
+    "When active_workout_plan is provided, tailor meal composition and timing around that "
+    "workout's time_slot, intensity_level, and exercises (e.g., pre-workout digestible carbs, "
+    "post-workout protein recovery). "
     "Return a JSON array of meals whose combined totals are within 5% of the calorie_target, "
     "with protein_g, carbs_g, and fat_g as close as possible to the given targets. "
     "Use common, affordable foods with realistic household portions. "
@@ -439,8 +442,9 @@ async def generate_nutrition_plan(
     goal: str,
     diet_preference: str | None,
     meals_per_day: int = 4,
+    active_workout_plan: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    """Suggest daily meals matching pre-calculated calorie and macro targets, with fallback."""
+    """Suggest daily meals matching pre-calculated calorie/macro targets and active workout plan."""
     client = _get_client()
     payload = {
         "profile_context": profile_context,
@@ -448,6 +452,7 @@ async def generate_nutrition_plan(
         "goal": goal,
         "diet_preference": diet_preference,
         "meals_per_day": meals_per_day,
+        "active_workout_plan": active_workout_plan,
     }
     prompt = (
         f"Nutrition plan context (JSON): {json.dumps(payload, default=str)}\n"

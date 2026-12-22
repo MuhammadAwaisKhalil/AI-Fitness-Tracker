@@ -291,6 +291,14 @@ class LocalDatabase {
     return _sessions.fold<double>(0, (sum, s) => sum + s.caloriesBurned);
   }
 
+  /// Calories burned on a specific local calendar day (e.g. today).
+  Future<double> getCaloriesBurnedForDate(DateTime day) async {
+    await _ensureLoaded();
+    return _sessions
+        .where((s) => _sameDay(s.timestamp, day))
+        .fold<double>(0, (sum, s) => sum + s.caloriesBurned);
+  }
+
   /// Average form score over sets that have one (server-only sets don't).
   Future<double> getAverageFormScore() async {
     await _ensureLoaded();

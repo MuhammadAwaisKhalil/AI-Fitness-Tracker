@@ -76,6 +76,33 @@ class UserProfile(BaseModel):
         from_attributes = True
 
 
+class UserProfileDetailsResponse(BaseModel):
+    """Full fitness profile returned by GET/PUT /user/profile."""
+
+    has_profile: bool = False
+    weight_kg: Optional[float] = None
+    height_cm: Optional[float] = None
+    age: Optional[int] = None
+    sex: Optional[str] = None
+    activity_level: Optional[str] = None
+    fitness_goal: Optional[str] = None
+    medical_conditions: Optional[str] = None
+
+
+class UserProfileUpdateRequest(BaseModel):
+    """Request body for PUT /user/profile."""
+
+    weight_kg: float = Field(..., ge=20, le=400)
+    height_cm: float = Field(..., ge=50, le=260)
+    age: Optional[int] = Field(default=None, ge=18, le=100)
+    sex: Optional[Literal["male", "female"]] = None
+    activity_level: Optional[
+        Literal["sedentary", "light", "moderate", "active", "very_active"]
+    ] = None
+    fitness_goal: str = Field(default="General fitness", min_length=1, max_length=255)
+    medical_conditions: Optional[str] = Field(default=None, max_length=2000)
+
+
 # ── AI Coach: Nutrition & Schedule Schemas ───────────────────────────────────
 class NutritionLogRequest(BaseModel):
     """Request body for POST /coach/nutrition/log."""
@@ -178,6 +205,35 @@ class DeleteNutritionPlanResponse(BaseModel):
     deleted_id: int
 
 
+class DeleteNutritionLogResponse(BaseModel):
+    """Response body for DELETE /coach/nutrition/logs/{log_id}."""
+
+    deleted_id: int
+
+
+class ChatMessageItem(BaseModel):
+    """Serialized persisted chat message."""
+
+    id: int
+    role: str
+    message_text: str
+    timestamp: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ChatHistoryResponse(BaseModel):
+    """Response body for GET /coach/chat/history."""
+
+    messages: list[ChatMessageItem]
+
+
+class DeleteChatHistoryResponse(BaseModel):
+    """Response body for DELETE /coach/chat/history."""
+
+    deleted_count: int
+
+
 class WorkoutLogRequest(BaseModel):
     """Request body for POST /coach/workout/log (e.g. a camera-tracked set from the app)."""
 
@@ -252,6 +308,10 @@ class NutritionPlanRequest(BaseModel):
     diet_preference: Optional[str] = Field(
         default=None, max_length=100, examples=["vegetarian"]
     )
+    workout_schedule_id: Optional[int] = Field(
+        default=None,
+        description="Optional WorkoutSchedule ID to pair this nutrition plan with (defaults to active plan).",
+    )
 
 
 class NutritionMealItem(BaseModel):
@@ -272,6 +332,8 @@ class NutritionPlanResponse(BaseModel):
 
     id: int
     user_id: int
+    workout_schedule_id: Optional[int] = None
+    workout_plan_title: Optional[str] = None
     goal: str
     activity_level: str
     diet_preference: Optional[str] = None

@@ -21,12 +21,14 @@ from app.auth_utils import (
     verify_password,
 )
 from app.db.database import get_db
-from app.db.models import User
+from app.db.models import User, UserProfile as UserProfileModel
 from app.utils.schemas import (
     GoogleLoginRequest,
     TokenResponse,
     UserLogin,
     UserProfile,
+    UserProfileDetailsResponse,
+    UserProfileUpdateRequest,
     UserSignup,
 )
 
@@ -217,4 +219,84 @@ def refresh_token(current_user: User = Depends(get_current_user)) -> TokenRespon
         access_token=create_access_token(current_user.email),
         email=current_user.email,
         auth_provider=current_user.auth_provider,
+    )
+
+
+@router.get(
+    "/profile",
+    response_model=UserProfileDetailsResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Get the authenticated user's fitness profile",
+)
+def get_user_profile(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> UserProfileDetailsResponse:
+    """Return the user's stored body metrics and fitness goal, or has_profile=False."""
+    prof = db.execute(
+        select(UserProfileModel).where(UserProfileModel.user_id == current_user.id)
+    ).scalar_one_or_none()
+    if prof is None:
+        return UserProfileDetailsResponse(has_profile=False)
+    return UserProfileDetailsResponse(
+        has_profile=True,
+        weight_kg=prof.weight_kg,
+        height_cm=prof.height_cm,
+        age=prof.age,
+        sex=prof.sex,
+        activity_level=prof.activity_level,
+        fitness_goal=prof.fitness_goal,
+        medical_conditions=prof.medical_conditions,
+    )
+
+
+@router.put(
+    "/profile",
+    response_model=UserProfileDetailsResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Create or update the authenticated user's fitness profile",
+)
+def upsert_user_profile(
+    body: UserProfileUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> UserProfileDetailsResponse:
+    """Save the user's real weight, height, age, sex, activity level, goal, and conditions."""
+    prof = db.execute(
+        select(UserProfileModel).where(UserProfileModel.user_id == current_user.id)
+    ).scalar_one_or_none()
+    if prof is None:
+        prof = UserProfileModel(
+            user_id=current_user.id,
+            weight_kg=body.weight_kg,
+            height_cm=body.height_cm,
+            age=body.age,
+            sex=body.sex,
+            activity_level=body.activity_level,
+            fitness_goal=body.fitness_goal.strip(),
+            medical_conditions=(body.medical_conditions or "").strip() or None,
+        )
+        db.add(prof)
+    else:
+        prof.weight_kg = body.weight_kg
+        prof.height_cm = body.height_cm
+        if body.age is not None:
+            prof.age = body.age
+        if body.sex is not None:
+            prof.sex = body.sex
+        if body.activity_level is not None:
+            prof.activity_level = body.activity_level
+        prof.fitness_goal = body.fitness_goal.strip()
+        prof.medical_conditions = (body.medical_conditions or "").strip() or None
+    db.commit()
+    db.refresh(prof)
+    return UserProfileDetailsResponse(
+        has_profile=True,
+        weight_kg=prof.weight_kg,
+        height_cm=prof.height_cm,
+        age=prof.age,
+        sex=prof.sex,
+        activity_level=prof.activity_level,
+        fitness_goal=prof.fitness_goal,
+        medical_conditions=prof.medical_conditions,
     )

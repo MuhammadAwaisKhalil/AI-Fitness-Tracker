@@ -304,14 +304,17 @@ class _HomeScreenState extends State<HomeScreen> {
     const labels = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 
     final String statusText;
-    if (progress >= 1.0) {
+    if (progress >= 1.0 && summary.plannedDaysCount > 0) {
       statusText = 'Weekly goal smashed. Keep the momentum!';
     } else if (summary.plannedDaysCount > 0) {
       statusText =
           '${summary.completedDaysCount} of ${summary.plannedDaysCount} plan days complete'
           '${extraPct > 0 ? ' (+$extraPct% extra)' : ''}';
+    } else if (summary.totalSessionsCount > 0) {
+      statusText =
+          '${summary.totalSessionsCount} workout${summary.totalSessionsCount == 1 ? '' : 's'} logged this week. Add a plan for daily targets!';
     } else {
-      statusText = 'Select or generate a plan to track weekly coverage';
+      statusText = 'Get started with your fitness journey!';
     }
 
     return AppCard(

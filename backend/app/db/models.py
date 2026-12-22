@@ -205,7 +205,7 @@ class ChatMessage(Base):
 
 
 class NutritionPlan(Base):
-    """Generated daily nutrition plan with snapshot inputs, targets, and meals."""
+    """Generated daily nutrition plan tied to an optional WorkoutSchedule (1 per plan)."""
 
     __tablename__ = "nutrition_plans"
 
@@ -213,7 +213,11 @@ class NutritionPlan(Base):
     user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False,
-        unique=True,
+        index=True,
+    )
+    workout_schedule_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("workout_schedules.id", ondelete="CASCADE"),
+        nullable=True,
         index=True,
     )
     goal: Mapped[str] = mapped_column(String(20), nullable=False)

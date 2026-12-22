@@ -63,7 +63,7 @@ void main() {
       ),
     );
     expect(find.text('Saved Plan (0)'), findsOneWidget);
-    expect(find.text('0/1 used'), findsOneWidget);
+    expect(find.text('0/5 used'), findsOneWidget);
   });
 
   testWidgets('ScheduleScreen renders structured form fields and saved plans',

@@ -107,8 +107,17 @@ class RepCounter {
   /// Time source; tests pass a fake clock.
   final DateTime Function() _clock;
 
-  RepCounter(this.spec, {double smoothing = 0.5, DateTime Function()? clock})
-      : alpha = smoothing,
+  /// User body weight in kg used for ACSM MET calorie estimation.
+  /// Defaults to 70.0 kg only when no profile weight has been saved yet.
+  double userWeightKg;
+
+  RepCounter(
+    this.spec, {
+    double smoothing = 0.5,
+    double userWeightKg = 70.0,
+    DateTime Function()? clock,
+  })  : alpha = smoothing,
+        userWeightKg = userWeightKg > 0 ? userWeightKg : 70.0,
         _clock = clock ?? DateTime.now {
     reset();
   }
@@ -151,11 +160,10 @@ class RepCounter {
 
   /// Calories burned estimation using ACSM MET formula:
   /// Calories = (MET * 3.5 * weightKg / 200) * (minutes)
-  /// Using standard reference weight 70 kg
   double get caloriesBurned {
     final double minutes = durationSeconds / 60.0;
     if (minutes <= 0) return 0.0;
-    return (spec.metValue * 3.5 * 70.0 / 200.0) * minutes;
+    return (spec.metValue * 3.5 * userWeightKg / 200.0) * minutes;
   }
 
   /// How far [a] is from the start position toward full range.
