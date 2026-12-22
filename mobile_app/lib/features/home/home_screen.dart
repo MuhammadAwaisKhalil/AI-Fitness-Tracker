@@ -412,47 +412,52 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           const SizedBox(height: 18),
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: List.generate(7, (i) {
               final isActive = active.contains(i);
               final isToday = i == todayIndex;
               final day = _weekStart.add(Duration(days: i));
-              return InkWell(
-                onTap: () => _openWeek(day),
-                borderRadius: BorderRadius.circular(AppRadii.small),
-                child: Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
-                  child: Column(
-                    children: [
-                      Text(
-                        labels[i],
-                        style: TextStyle(
-                          color: isToday
-                              ? AppColors.textPrimary
-                              : AppColors.textMuted,
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
+              return Expanded(
+                child: InkWell(
+                  onTap: () => _openWeek(day),
+                  borderRadius: BorderRadius.circular(AppRadii.small),
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+                    child: Column(
+                      children: [
+                        Text(
+                          labels[i],
+                          style: TextStyle(
+                            color: isToday
+                                ? AppColors.textPrimary
+                                : AppColors.textMuted,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 6),
-                      Container(
-                        width: 34,
-                        height: 34,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color:
-                              isActive ? AppColors.lime : AppColors.surfaceHigh,
-                          border: isToday && !isActive
-                              ? Border.all(color: AppColors.lime, width: 1.5)
-                              : null,
+                        const SizedBox(height: 6),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Container(
+                            width: 32,
+                            height: 32,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: isActive
+                                  ? AppColors.lime
+                                  : AppColors.surfaceHigh,
+                              border: isToday && !isActive
+                                  ? Border.all(color: AppColors.lime, width: 1.5)
+                                  : null,
+                            ),
+                            child: isActive
+                                ? const Icon(Icons.check_rounded,
+                                    size: 18, color: AppColors.onLime)
+                                : null,
+                          ),
                         ),
-                        child: isActive
-                            ? const Icon(Icons.check_rounded,
-                                size: 18, color: AppColors.onLime)
-                            : null,
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               );
