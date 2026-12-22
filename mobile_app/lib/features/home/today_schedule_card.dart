@@ -62,7 +62,9 @@ class TodayScheduleCard extends StatelessWidget {
                   subtitle: waiting
                       ? 'Loading your plan...'
                       : plan.isRestDay
-                          ? 'Rest day'
+                          ? (!plan.isAiPlan && progress.sessions.isEmpty
+                              ? 'Get started with your fitness journey!'
+                              : 'Rest day')
                           : [
                               '${plan.exercises.length} exercise${plan.exercises.length == 1 ? '' : 's'}',
                               if (plan.timeSlot != null) plan.timeSlot!,
@@ -78,6 +80,7 @@ class TodayScheduleCard extends StatelessWidget {
                       : plan.isRestDay
                           ? _RestDay(
                               key: const ValueKey('rest'),
+                              isAiPlan: plan.isAiPlan,
                               extra: progress.sessions.length,
                             )
                           : Column(
@@ -311,23 +314,35 @@ class _ExerciseLine extends StatelessWidget {
 }
 
 class _RestDay extends StatelessWidget {
+  final bool isAiPlan;
   final int extra;
 
-  const _RestDay({super.key, required this.extra});
+  const _RestDay({
+    super.key,
+    required this.isAiPlan,
+    required this.extra,
+  });
 
   @override
   Widget build(BuildContext context) {
+    final noPlanYet = !isAiPlan && extra == 0;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
         children: [
-          const Icon(Icons.bedtime_rounded, color: AppColors.lime, size: 20),
+          Icon(
+            noPlanYet ? Icons.rocket_launch_rounded : Icons.bedtime_rounded,
+            color: AppColors.lime,
+            size: 20,
+          ),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
               extra > 0
                   ? 'Nothing planned today, but you logged $extra set${extra == 1 ? '' : 's'}. Bonus!'
-                  : 'Nothing planned today. Recover well, or pick any exercise below.',
+                  : noPlanYet
+                      ? 'No workout plan yet. Create an AI plan to track your weekly goals, or pick an exercise below.'
+                      : 'Nothing planned today. Recover well, or pick any exercise below.',
               style: const TextStyle(
                 color: AppColors.textSecondary,
                 fontSize: 13,
@@ -431,7 +446,7 @@ class _Footer extends StatelessWidget {
       text = const TextSpan(text: 'Your AI plan  ·  tap for the full week');
     } else if (state == PlanSyncState.ready && onCreatePlan != null) {
       text = const TextSpan(children: [
-        TextSpan(text: 'Starter plan.  '),
+        TextSpan(text: 'Get started with your fitness journey.  '),
         TextSpan(text: 'Create an AI plan', style: TextStyle(color: AppColors.lime, fontWeight: FontWeight.w700)),
       ]);
       action = onCreatePlan;

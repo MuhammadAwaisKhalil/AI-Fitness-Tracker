@@ -115,13 +115,67 @@ void main() {
     expect(c.partialReps, 1);
   });
 
-  test('jumping jacks: arms overhead count, small raises do not', () {
+  test('jumping jacks: arms overhead + wide legs count, arm-only or closed-feet do not', () {
+    Map<String, dynamic> jackPose(double armDeg, {double? ankleSpread}) {
+      final joints = pose(jumpingJacks, left: armDeg);
+      // Keep left_hip at pose()'s exact angle position; place right_hip 60 px away
+      // so hipWidth = 60 px and ankleSpread >= 87 px (1.45x) counts as wide.
+      final lh = joints['left_hip'] as Map<String, dynamic>;
+      final lhx = (lh['x'] as num).toDouble();
+      final lhy = (lh['y'] as num).toDouble();
+      joints['right_hip'] = {'x': lhx + 60.0, 'y': lhy, 'visibility': 0.95};
+      if (ankleSpread != null) {
+        final half = ankleSpread / 2.0;
+        final cx = lhx + 30.0;
+        joints['left_ankle'] = {'x': cx - half, 'y': 700.0, 'visibility': 0.95};
+        joints['right_ankle'] = {'x': cx + half, 'y': 700.0, 'visibility': 0.95};
+      }
+      return joints;
+    }
+
+    void sweepJack(
+      RepCounter c,
+      FakeClock clock,
+      double fromDeg,
+      double toDeg, {
+      double? peakSpread,
+      int ms = 700,
+    }) {
+      const steps = 20;
+      for (var i = 0; i <= steps * 2; i++) {
+        final t = i <= steps ? i / steps : (steps * 2 - i) / steps;
+        final a = fromDeg + (toDeg - fromDeg) * t;
+        final spread = peakSpread == null ? null : 36.0 + (peakSpread - 36.0) * t;
+        c.update(jackPose(a, ankleSpread: spread));
+        clock.tick(ms ~/ (steps * 2));
+      }
+    }
+
     final clock = FakeClock();
-    final c = start(jumpingJacks, clock);
-    sweep(c, clock, 20, 165, ms: 700);
-    sweep(c, clock, 20, 165, ms: 700);
-    sweep(c, clock, 20, 60, ms: 700);
+    final c = RepCounter(jumpingJacks, clock: clock.call);
+    for (var i = 0; i < 5; i++) {
+      c.update(jackPose(30, ankleSpread: 36));
+      clock.tick();
+    }
+
+    // 2 valid full-body jumping jacks (arms overhead + wide stance 110px > 87px).
+    sweepJack(c, clock, 20, 165, peakSpread: 110);
+    sweepJack(c, clock, 20, 165, peakSpread: 110);
     expect(c.reps, 2);
+
+    // Small arm raise does not count.
+    sweepJack(c, clock, 20, 60, peakSpread: 110);
+    expect(c.reps, 2);
+
+    // Full arm raise with feet kept together (42px < 87px) must NOT count.
+    sweepJack(c, clock, 20, 165, peakSpread: 42);
+    expect(c.reps, 2);
+    expect(c.feedback, contains('Jump your feet wide'));
+
+    // Upper body only (no ankles/knees visible) must NOT count.
+    sweepJack(c, clock, 20, 165, peakSpread: null);
+    expect(c.reps, 2);
+    expect(c.feedback, contains('legs and feet'));
   });
 
   test('both arms curling together count once', () {

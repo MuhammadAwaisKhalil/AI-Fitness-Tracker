@@ -2,11 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/storage/local_database.dart';
+import '../../core/storage/plan_store.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/ui_kit.dart';
 import '../../services/api_service.dart';
+import '../auth/services/auth_service.dart';
 
-/// Nutrition tracker screen with Food, Drinks, and personalized Plan tabs,
+/// Nutrition tracker screen with Food, Drinks, and Daily Nutrition Plan tabs,
 /// wired to `/coach/nutrition/log` and `/coach/nutrition/plan`.
 class NutritionScreen extends StatefulWidget {
   const NutritionScreen({super.key});
@@ -18,6 +20,8 @@ class NutritionScreen extends StatefulWidget {
 class _NutritionScreenState extends State<NutritionScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabController;
+  final ScrollController _planScrollCtrl = ScrollController();
+  final GlobalKey _savedNutritionPlanKey = GlobalKey();
 
   final _foodFormKey = GlobalKey<FormState>();
   final _drinkFormKey = GlobalKey<FormState>();
@@ -35,8 +39,8 @@ class _NutritionScreenState extends State<NutritionScreen>
   final _weightCtrl = TextEditingController();
   final _heightCtrl = TextEditingController();
   final _dietPrefCtrl = TextEditingController();
-  String? _selectedSex;
-  String? _selectedActivityLevel;
+  String _selectedSex = 'male';
+  String _selectedActivityLevel = 'moderate';
   String _selectedGoal = 'maintain';
 
   static const List<String> _foodUnits = [
@@ -53,49 +57,94 @@ class _NutritionScreenState extends State<NutritionScreen>
     'cups',
     'glasses',
   ];
-  static const Map<String, String> _sexOptions = {
+
+  static const List<String> _sexKeys = ['male', 'female'];
+  static const Map<String, String> _sexLabels = {
     'male': 'Male',
     'female': 'Female',
   };
-  static const Map<String, String> _activityOptions = {
-    'sedentary': 'Sedentary (desk job)',
-    'light': 'Light (1-3 days/wk)',
-    'moderate': 'Moderate (3-5 days/wk)',
-    'active': 'Active (6-7 days/wk)',
-    'very_active': 'Very active (intense/physical)',
+  static const Map<String, IconData> _sexIcons = {
+    'male': Icons.male_rounded,
+    'female': Icons.female_rounded,
   };
-  static const Map<String, String> _goalOptions = {
+
+  static const List<String> _goalKeys = ['lose', 'maintain', 'gain'];
+  static const Map<String, String> _goalLabels = {
+    'lose': 'Lose',
+    'maintain': 'Maintain',
+    'gain': 'Gain',
+  };
+  static const Map<String, String> _goalLongLabels = {
     'lose': 'Lose weight',
     'maintain': 'Maintain weight',
     'gain': 'Gain weight',
   };
+  static const Map<String, IconData> _goalIcons = {
+    'lose': Icons.trending_down_rounded,
+    'maintain': Icons.balance_rounded,
+    'gain': Icons.trending_up_rounded,
+  };
 
-  static const int _fallbackCalorieGoal = 2200;
+  static const List<String> _activityKeys = [
+    'sedentary',
+    'light',
+    'moderate',
+    'active',
+    'very_active',
+  ];
+  static const Map<String, String> _activityLabels = {
+    'sedentary': 'Sedentary',
+    'light': 'Light',
+    'moderate': 'Moderate',
+    'active': 'Active',
+    'very_active': 'Very active',
+  };
+  static const Map<String, String> _activityHints = {
+    'sedentary': 'Little or no exercise · Desk job',
+    'light': 'Light exercise · 1-3 days/week',
+    'moderate': 'Moderate training · 3-5 days/week',
+    'active': 'Hard exercise · 6-7 days/week',
+    'very_active': 'Daily intense training or physical job',
+  };
+
   double _burnedCalories = 0.0;
   bool _isSubmitting = false;
+  bool _isLoadingLogs = false;
   final List<NutritionLogResult> _loggedEntries = [];
+  final Set<int> _deletingLogIds = {};
 
   NutritionPlanResult? _plan;
-  bool _isLoadingPlan = true;
+  List<NutritionPlanResult> _allPlans = [];
+  int? _lastActiveWorkoutId;
+  bool _isLoadingPlan = false;
   String? _planLoadError;
-  bool _isEditingPlan = false;
   bool _isGeneratingPlan = false;
+  bool _isDeletingPlan = false;
+  bool _planExpanded = true;
 
-  int get _calorieGoal => _plan?.calorieTarget ?? _fallbackCalorieGoal;
+  int? get _calorieGoal => _plan?.calorieTarget;
+  WorkoutScheduleResult? get _activeWorkoutPlan => PlanStore.instance.activePlan;
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 3, vsync: this);
+    _lastActiveWorkoutId = PlanStore.instance.activePlan?.id;
     _loadBurnedCalories();
-    _loadNutritionPlan();
+    if (AuthService.instance.isLoggedIn) {
+      _loadNutritionLogs();
+      _loadNutritionPlan();
+    }
     LocalDatabase.instance.revision.addListener(_loadBurnedCalories);
+    PlanStore.instance.revision.addListener(_onPlanStoreChanged);
   }
 
   @override
   void dispose() {
     LocalDatabase.instance.revision.removeListener(_loadBurnedCalories);
+    PlanStore.instance.revision.removeListener(_onPlanStoreChanged);
     _tabController.dispose();
+    _planScrollCtrl.dispose();
     _foodItemCtrl.dispose();
     _foodQtyCtrl.dispose();
     _drinkItemCtrl.dispose();
@@ -107,8 +156,18 @@ class _NutritionScreenState extends State<NutritionScreen>
     super.dispose();
   }
 
+  void _onPlanStoreChanged() {
+    if (!mounted || !AuthService.instance.isLoggedIn) return;
+    final activeId = PlanStore.instance.activePlan?.id;
+    if (activeId != _lastActiveWorkoutId) {
+      _lastActiveWorkoutId = activeId;
+      _loadNutritionPlan();
+    }
+  }
+
   Future<void> _loadBurnedCalories() async {
-    final burned = await LocalDatabase.instance.getTotalCaloriesBurned();
+    final burned =
+        await LocalDatabase.instance.getCaloriesBurnedForDate(DateTime.now());
     if (mounted) {
       setState(() {
         _burnedCalories = burned;
@@ -116,11 +175,54 @@ class _NutritionScreenState extends State<NutritionScreen>
     }
   }
 
+  Future<void> _loadNutritionLogs() async {
+    if (_isLoadingLogs) return;
+    setState(() => _isLoadingLogs = true);
+    try {
+      final logs = await ApiService.instance.fetchNutritionLogs();
+      if (!mounted) return;
+      setState(() {
+        _loggedEntries
+          ..clear()
+          ..addAll(logs);
+      });
+    } on ApiException {
+      // Keep screen usable when offline.
+    } catch (_) {
+      // Ignore transient errors.
+    } finally {
+      if (mounted) setState(() => _isLoadingLogs = false);
+    }
+  }
+
+  Future<void> _deleteNutritionLog(NutritionLogResult entry) async {
+    if (_deletingLogIds.contains(entry.id)) return;
+    HapticFeedback.selectionClick();
+    setState(() => _deletingLogIds.add(entry.id));
+    try {
+      await ApiService.instance.deleteNutritionLog(entry.id);
+      if (!mounted) return;
+      setState(() {
+        _loggedEntries.removeWhere((e) => e.id == entry.id);
+      });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message)),
+      );
+    } finally {
+      if (mounted) setState(() => _deletingLogIds.remove(entry.id));
+    }
+  }
+
   int get _totalCaloriesConsumed =>
       _loggedEntries.fold(0, (sum, entry) => sum + entry.calories);
 
-  int get _netCaloriesRemaining =>
-      _calorieGoal - _totalCaloriesConsumed + _burnedCalories.toInt();
+  int? get _netCaloriesRemaining {
+    final goal = _calorieGoal;
+    if (goal == null) return null;
+    return goal - _totalCaloriesConsumed + _burnedCalories.toInt();
+  }
 
   void _prefillPlanForm(NutritionPlanResult plan) {
     _ageCtrl.text = '${plan.age}';
@@ -131,26 +233,40 @@ class _NutritionScreenState extends State<NutritionScreen>
         ? plan.heightCm.toInt().toString()
         : plan.heightCm.toString();
     _dietPrefCtrl.text = plan.dietPreference ?? '';
-    _selectedSex = _sexOptions.containsKey(plan.sex) ? plan.sex : null;
-    _selectedActivityLevel =
-        _activityOptions.containsKey(plan.activityLevel)
-            ? plan.activityLevel
-            : null;
-    _selectedGoal =
-        _goalOptions.containsKey(plan.goal) ? plan.goal : 'maintain';
+    if (_sexLabels.containsKey(plan.sex)) {
+      _selectedSex = plan.sex;
+    }
+    if (_activityLabels.containsKey(plan.activityLevel)) {
+      _selectedActivityLevel = plan.activityLevel;
+    }
+    if (_goalLabels.containsKey(plan.goal)) {
+      _selectedGoal = plan.goal;
+    }
   }
 
   Future<void> _loadNutritionPlan() async {
+    final activeWorkoutId = PlanStore.instance.activePlan?.id;
+    _lastActiveWorkoutId = activeWorkoutId;
     setState(() {
       _isLoadingPlan = true;
       _planLoadError = null;
     });
 
     try {
-      final plan = await ApiService.instance.fetchNutritionPlan();
+      final results = await Future.wait([
+        ApiService.instance.fetchNutritionPlan(
+          workoutScheduleId: activeWorkoutId,
+        ),
+        ApiService.instance.fetchAllNutritionPlans().catchError(
+              (_) => <NutritionPlanResult>[],
+            ),
+      ]);
+      final plan = results[0] as NutritionPlanResult?;
+      final allPlans = results[1] as List<NutritionPlanResult>;
       if (!mounted) return;
       setState(() {
         _plan = plan;
+        _allPlans = allPlans;
         _isLoadingPlan = false;
         _planLoadError = null;
         if (plan != null) {
@@ -174,8 +290,40 @@ class _NutritionScreenState extends State<NutritionScreen>
 
   Future<void> _submitPlan() async {
     if (!(_planFormKey.currentState?.validate() ?? false)) return;
-
     FocusScope.of(context).unfocus();
+
+    final activeWorkout = _activeWorkoutPlan;
+    final workoutId = activeWorkout?.id;
+    final hasPlanForCurrentWorkout =
+        _plan != null && _plan!.workoutScheduleId == workoutId;
+
+    if (hasPlanForCurrentWorkout) {
+      HapticFeedback.heavyImpact();
+      final label = activeWorkout == null
+          ? 'standalone nutrition plan'
+          : 'nutrition plan for "${activeWorkout.displayTitle}"';
+      final shouldReplace = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Replace nutrition plan?'),
+          content: Text(
+            'You already have a saved $label. Replace it with this new one?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              style: TextButton.styleFrom(foregroundColor: AppColors.lime),
+              child: const Text('Replace Plan'),
+            ),
+          ],
+        ),
+      );
+      if (shouldReplace != true || !mounted) return;
+    }
 
     final age = int.parse(_ageCtrl.text.trim());
     final weightKg = double.parse(_weightCtrl.text.trim());
@@ -185,6 +333,10 @@ class _NutritionScreenState extends State<NutritionScreen>
     setState(() => _isGeneratingPlan = true);
 
     try {
+      if (hasPlanForCurrentWorkout) {
+        await ApiService.instance
+            .deleteNutritionPlan(workoutScheduleId: workoutId);
+      }
       final plan = await ApiService.instance.generateNutritionPlan(
         age: age,
         sex: _selectedSex,
@@ -193,15 +345,31 @@ class _NutritionScreenState extends State<NutritionScreen>
         activityLevel: _selectedActivityLevel,
         goal: _selectedGoal,
         dietPreference: dietPref.isEmpty ? null : dietPref,
+        workoutScheduleId: workoutId,
       );
+      final allPlans = await ApiService.instance
+          .fetchAllNutritionPlans()
+          .catchError((_) => <NutritionPlanResult>[plan]);
 
       if (!mounted) return;
       HapticFeedback.mediumImpact();
       setState(() {
         _plan = plan;
-        _isEditingPlan = false;
+        _allPlans = allPlans;
+        _planExpanded = true;
         _planLoadError = null;
         _prefillPlanForm(plan);
+      });
+
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final ctx = _savedNutritionPlanKey.currentContext;
+        if (ctx != null && ctx.mounted) {
+          Scrollable.ensureVisible(
+            ctx,
+            duration: const Duration(milliseconds: 450),
+            curve: Curves.easeOutCubic,
+          );
+        }
       });
 
       ScaffoldMessenger.of(context).showSnackBar(
@@ -221,6 +389,59 @@ class _NutritionScreenState extends State<NutritionScreen>
       if (mounted) {
         setState(() => _isGeneratingPlan = false);
       }
+    }
+  }
+
+  Future<void> _deleteNutritionPlan() async {
+    if (_plan == null || _isDeletingPlan) return;
+    HapticFeedback.selectionClick();
+
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete nutrition plan?'),
+        content: const Text(
+          'Remove this saved daily nutrition plan so you can generate a new one?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: TextButton.styleFrom(foregroundColor: AppColors.danger),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true || !mounted) return;
+
+    setState(() => _isDeletingPlan = true);
+    final deletedWorkoutId = _plan!.workoutScheduleId;
+    try {
+      await ApiService.instance
+          .deleteNutritionPlan(workoutScheduleId: deletedWorkoutId);
+      final allPlans = await ApiService.instance
+          .fetchAllNutritionPlans()
+          .catchError((_) => <NutritionPlanResult>[]);
+      if (!mounted) return;
+      setState(() {
+        _plan = null;
+        _allPlans = allPlans;
+        _planLoadError = null;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Nutrition plan deleted')),
+      );
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message)),
+      );
+    } finally {
+      if (mounted) setState(() => _isDeletingPlan = false);
     }
   }
 
@@ -317,8 +538,11 @@ class _NutritionScreenState extends State<NutritionScreen>
 
   @override
   Widget build(BuildContext context) {
-    final consumedFrac =
-        (_totalCaloriesConsumed / _calorieGoal).clamp(0.0, 1.0).toDouble();
+    final goal = _calorieGoal;
+    final remaining = _netCaloriesRemaining;
+    final consumedFrac = goal == null || goal <= 0
+        ? 0.0
+        : (_totalCaloriesConsumed / goal).clamp(0.0, 1.0).toDouble();
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -329,35 +553,47 @@ class _NutritionScreenState extends State<NutritionScreen>
           tabs: const [
             Tab(
               height: 42,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.restaurant_rounded, size: 18),
-                  SizedBox(width: 8),
-                  Text('Food'),
-                ],
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.restaurant_rounded, size: 17),
+                    SizedBox(width: 6),
+                    Text('Food'),
+                  ],
+                ),
               ),
             ),
             Tab(
               height: 42,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.local_drink_rounded, size: 18),
-                  SizedBox(width: 8),
-                  Text('Drinks'),
-                ],
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.local_drink_rounded, size: 17),
+                    SizedBox(width: 6),
+                    Text('Drinks'),
+                  ],
+                ),
               ),
             ),
             Tab(
               height: 42,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.auto_awesome_rounded, size: 18),
-                  SizedBox(width: 8),
-                  Text('Plan'),
-                ],
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.auto_awesome_rounded, size: 17),
+                    SizedBox(width: 6),
+                    Text('Plan'),
+                  ],
+                ),
               ),
             ),
           ],
@@ -382,7 +618,7 @@ class _NutritionScreenState extends State<NutritionScreen>
                       children: [
                         FittedBox(
                           child: Text(
-                            '$_netCaloriesRemaining',
+                            remaining == null ? '—' : '$remaining',
                             style: const TextStyle(
                               color: AppColors.textPrimary,
                               fontSize: 20,
@@ -390,9 +626,9 @@ class _NutritionScreenState extends State<NutritionScreen>
                             ),
                           ),
                         ),
-                        const Text(
-                          'kcal left',
-                          style: TextStyle(
+                        Text(
+                          remaining == null ? 'no plan' : 'kcal left',
+                          style: const TextStyle(
                             color: AppColors.textSecondary,
                             fontSize: 10.5,
                           ),
@@ -404,10 +640,18 @@ class _NutritionScreenState extends State<NutritionScreen>
                   Expanded(
                     child: Column(
                       children: [
-                        _SummaryMetric(
-                          icon: Icons.flag_rounded,
-                          label: 'Daily goal',
-                          value: '$_calorieGoal kcal',
+                        GestureDetector(
+                          onTap: goal == null
+                              ? () => _tabController.animateTo(2)
+                              : null,
+                          child: _SummaryMetric(
+                            icon: Icons.flag_rounded,
+                            label: 'Daily goal',
+                            value: goal == null
+                                ? 'Create nutrition plan'
+                                : '$goal kcal',
+                            highlightValue: goal == null,
+                          ),
                         ),
                         const SizedBox(height: 10),
                         _SummaryMetric(
@@ -418,7 +662,7 @@ class _NutritionScreenState extends State<NutritionScreen>
                         const SizedBox(height: 10),
                         _SummaryMetric(
                           icon: Icons.local_fire_department_rounded,
-                          label: 'Burned',
+                          label: 'Burned today',
                           value: '${_burnedCalories.toInt()} kcal',
                         ),
                       ],
@@ -429,7 +673,7 @@ class _NutritionScreenState extends State<NutritionScreen>
             ),
           ),
 
-          // Food & Drinks tab views
+          // Food, Drinks, and Plan views
           Expanded(
             child: TabBarView(
               controller: _tabController,
@@ -576,7 +820,8 @@ class _NutritionScreenState extends State<NutritionScreen>
                     const SizedBox(width: 12),
                     Expanded(
                       child: DropdownButtonFormField<String>(
-                        value: selectedUnit,
+                        key: ValueKey('$itemType-$selectedUnit'),
+                        initialValue: selectedUnit,
                         dropdownColor: AppColors.surfaceHigh,
                         borderRadius: BorderRadius.circular(AppRadii.tile),
                         icon: const Icon(Icons.expand_more_rounded,
@@ -680,6 +925,16 @@ class _NutritionScreenState extends State<NutritionScreen>
                         fontWeight: FontWeight.w800,
                       ),
                     ),
+                    const SizedBox(width: 4),
+                    IconButton(
+                      onPressed: _deletingLogIds.contains(entry.id)
+                          ? null
+                          : () => _deleteNutritionLog(entry),
+                      tooltip: 'Delete entry',
+                      icon: const Icon(Icons.delete_outline_rounded, size: 19),
+                      color: AppColors.textMuted,
+                      visualDensity: VisualDensity.compact,
+                    ),
                   ],
                 ),
               ),
@@ -690,292 +945,28 @@ class _NutritionScreenState extends State<NutritionScreen>
   }
 
   Widget _buildPlanTabBody(BuildContext context) {
-    if (_isLoadingPlan && _plan == null) {
-      return ListView(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 80),
-        children: const [
-          AppCard(
-            padding: EdgeInsets.all(24),
-            child: Column(
-              children: [
-                CircularProgressIndicator(color: AppColors.lime),
-                SizedBox(height: 14),
-                Text(
-                  'Loading your nutrition plan...',
-                  style: TextStyle(color: AppColors.textSecondary),
-                ),
-              ],
-            ),
-          ),
-        ],
-      );
-    }
-
-    if (_planLoadError != null && _plan == null) {
-      return ListView(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 80),
-        children: [
-          AppCard(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Icon(
-                  Icons.error_outline_rounded,
-                  color: AppColors.danger,
-                  size: 32,
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  _planLoadError!,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: AppColors.textPrimary,
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 16),
-                PrimaryButton(
-                  label: 'Retry',
-                  leadingIcon: Icons.refresh_rounded,
-                  onPressed: _loadNutritionPlan,
-                ),
-              ],
-            ),
-          ),
-        ],
-      );
-    }
-
-    if (_plan != null && !_isEditingPlan) {
-      return _buildPlanSummary(_plan!);
-    }
-
-    return _buildPlanForm();
-  }
-
-  Widget _buildPlanSummary(NutritionPlanResult plan) {
-    final activityLabel = _activityOptions[plan.activityLevel] ?? plan.activityLevel;
-    final goalLabel = _goalOptions[plan.goal] ?? plan.goal;
+    final savedCount = _plan == null ? 0 : 1;
+    final linkedPlansCount =
+        _allPlans.where((p) => p.workoutScheduleId != null).length;
+    final badgeCount = linkedPlansCount > 0 ? linkedPlansCount : _allPlans.length;
+    final activeWorkout = _activeWorkoutPlan;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 80),
-      children: [
-        AppCard(
-          highlight: true,
-          padding: const EdgeInsets.all(18),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const IconBadge(
-                    icon: Icons.track_changes_rounded,
-                    size: 42,
-                    filled: true,
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'Daily Nutrition Target',
-                          style: TextStyle(
-                            color: AppColors.textSecondary,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        Text(
-                          '${plan.calorieTarget} kcal / day',
-                          style: const TextStyle(
-                            color: AppColors.textPrimary,
-                            fontSize: 22,
-                            fontWeight: FontWeight.w900,
-                            letterSpacing: -0.4,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  AppPill(label: goalLabel, icon: Icons.flag_rounded),
-                  AppPill(label: activityLabel, icon: Icons.directions_run_rounded),
-                  if (plan.dietPreference != null &&
-                      plan.dietPreference!.trim().isNotEmpty)
-                    AppPill(
-                      label: plan.dietPreference!,
-                      icon: Icons.restaurant_menu_rounded,
-                    ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  Expanded(
-                    child: StatTile(
-                      icon: Icons.favorite_rounded,
-                      label: 'BMR',
-                      value: '${plan.bmr}',
-                      unit: 'kcal',
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: StatTile(
-                      icon: Icons.bolt_rounded,
-                      label: 'TDEE',
-                      value: '${plan.tdee}',
-                      unit: 'kcal',
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: StatTile(
-                icon: Icons.fitness_center_rounded,
-                label: 'Protein',
-                value: '${plan.proteinG}',
-                unit: 'g',
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: StatTile(
-                icon: Icons.grain_rounded,
-                label: 'Carbs',
-                value: '${plan.carbsG}',
-                unit: 'g',
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: StatTile(
-                icon: Icons.water_drop_rounded,
-                label: 'Fat',
-                value: '${plan.fatG}',
-                unit: 'g',
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 22),
-        SectionHeader(
-          title: 'Suggested Meals',
-          actionLabel: '${plan.meals.length} meals',
-        ),
-        ...plan.meals.map(
-          (meal) => Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: AppCard(
-              radius: AppRadii.tile,
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const IconBadge(
-                        icon: Icons.restaurant_menu_rounded,
-                        size: 36,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          meal.mealName,
-                          style: const TextStyle(
-                            color: AppColors.textPrimary,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ),
-                      AppPill(label: '${meal.calories} kcal'),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    meal.description,
-                    style: const TextStyle(
-                      color: AppColors.textSecondary,
-                      fontSize: 13,
-                      height: 1.35,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Protein ${meal.proteinG}g · Carbs ${meal.carbsG}g · Fat ${meal.fatG}g',
-                    style: const TextStyle(
-                      color: AppColors.textMuted,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(height: 8),
-        AppCard(
-          radius: AppRadii.tile,
-          padding: const EdgeInsets.all(14),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Icon(
-                Icons.info_outline_rounded,
-                size: 18,
-                color: AppColors.textSecondary,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  plan.disclaimer,
-                  style: const TextStyle(
-                    color: AppColors.textSecondary,
-                    fontSize: 12,
-                    height: 1.35,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 16),
-        PrimaryButton(
-          label: 'Update plan',
-          leadingIcon: Icons.edit_rounded,
-          onPressed: () {
-            setState(() {
-              _prefillPlanForm(plan);
-              _isEditingPlan = true;
-            });
-          },
-        ),
-      ],
-    );
-  }
-
-  Widget _buildPlanForm() {
-    return ListView(
+      controller: _planScrollCtrl,
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 80),
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 80),
       children: [
+        Text(
+          activeWorkout != null
+              ? 'Tailored to your active workout plan: ${activeWorkout.displayTitle} (1 nutrition plan per workout plan, up to 5).'
+              : 'Set your daily calorie and macro targets with AI-suggested meals. Create a workout plan to tailor nutrition to it.',
+          style: const TextStyle(
+            color: AppColors.textSecondary,
+            fontSize: 13.5,
+            height: 1.4,
+          ),
+        ),
+        const SizedBox(height: 14),
         AppCard(
           padding: const EdgeInsets.all(18),
           child: Form(
@@ -983,38 +974,74 @@ class _NutritionScreenState extends State<NutritionScreen>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
-                  children: [
-                    const IconBadge(
-                      icon: Icons.auto_awesome_rounded,
-                      size: 38,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            _plan == null
-                                ? 'Build daily nutrition plan'
-                                : 'Update nutrition plan',
-                            style: const TextStyle(
-                              color: AppColors.textPrimary,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w800,
-                            ),
+                const _PlanFieldLabel('Goal'),
+                _NutritionOptionRow(
+                  keys: _goalKeys,
+                  labels: _goalLabels,
+                  icons: _goalIcons,
+                  selected: _selectedGoal,
+                  enabled: !_isGeneratingPlan,
+                  onSelected: (v) => setState(() => _selectedGoal = v),
+                ),
+                const SizedBox(height: 16),
+                const _PlanFieldLabel('Sex'),
+                _NutritionOptionRow(
+                  keys: _sexKeys,
+                  labels: _sexLabels,
+                  icons: _sexIcons,
+                  selected: _selectedSex,
+                  enabled: !_isGeneratingPlan,
+                  onSelected: (v) => setState(() => _selectedSex = v),
+                ),
+                const SizedBox(height: 16),
+                const _PlanFieldLabel('Activity level'),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: _activityKeys.map((key) {
+                    final selected = key == _selectedActivityLevel;
+                    return GestureDetector(
+                      onTap: _isGeneratingPlan
+                          ? null
+                          : () {
+                              HapticFeedback.selectionClick();
+                              setState(() => _selectedActivityLevel = key);
+                            },
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 180),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 9),
+                        decoration: BoxDecoration(
+                          color: selected
+                              ? AppColors.lime
+                              : AppColors.surfaceHigh,
+                          borderRadius: BorderRadius.circular(AppRadii.tile),
+                          border: Border.all(
+                            color:
+                                selected ? AppColors.lime : AppColors.border,
                           ),
-                          const Text(
-                            'Adults 18+ · Targets and AI meal ideas',
-                            style: TextStyle(
-                              color: AppColors.textMuted,
-                              fontSize: 12,
-                            ),
+                        ),
+                        child: Text(
+                          _activityLabels[key]!,
+                          style: TextStyle(
+                            color: selected
+                                ? AppColors.onLime
+                                : AppColors.textPrimary,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
                           ),
-                        ],
+                        ),
                       ),
-                    ),
-                  ],
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  _activityHints[_selectedActivityLevel] ?? '',
+                  style: const TextStyle(
+                    color: AppColors.textMuted,
+                    fontSize: 11.5,
+                  ),
                 ),
                 const SizedBox(height: 16),
                 Row(
@@ -1033,44 +1060,13 @@ class _NutritionScreenState extends State<NutritionScreen>
                         validator: (v) {
                           final age = int.tryParse(v?.trim() ?? '');
                           if (age == null || age < 18 || age > 100) {
-                            return 'Adults 18-100';
+                            return '18-100';
                           }
                           return null;
                         },
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        value: _selectedSex,
-                        isExpanded: true,
-                        dropdownColor: AppColors.surfaceHigh,
-                        borderRadius: BorderRadius.circular(AppRadii.tile),
-                        icon: const Icon(
-                          Icons.expand_more_rounded,
-                          color: AppColors.textSecondary,
-                        ),
-                        decoration: const InputDecoration(labelText: 'Sex'),
-                        items: _sexOptions.entries
-                            .map(
-                              (e) => DropdownMenuItem(
-                                value: e.key,
-                                child: Text(e.value),
-                              ),
-                            )
-                            .toList(),
-                        onChanged: _isGeneratingPlan
-                            ? null
-                            : (val) => setState(() => _selectedSex = val),
-                        validator: (v) => v == null ? 'Select sex' : null,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
+                    const SizedBox(width: 10),
                     Expanded(
                       child: TextFormField(
                         controller: _weightCtrl,
@@ -1086,13 +1082,13 @@ class _NutritionScreenState extends State<NutritionScreen>
                         validator: (v) {
                           final w = double.tryParse(v?.trim() ?? '');
                           if (w == null || w < 30 || w > 300) {
-                            return '30-300 kg';
+                            return '30-300';
                           }
                           return null;
                         },
                       ),
                     ),
-                    const SizedBox(width: 12),
+                    const SizedBox(width: 10),
                     Expanded(
                       child: TextFormField(
                         controller: _heightCtrl,
@@ -1108,64 +1104,13 @@ class _NutritionScreenState extends State<NutritionScreen>
                         validator: (v) {
                           final h = double.tryParse(v?.trim() ?? '');
                           if (h == null || h < 120 || h > 230) {
-                            return '120-230 cm';
+                            return '120-230';
                           }
                           return null;
                         },
                       ),
                     ),
                   ],
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  value: _selectedActivityLevel,
-                  isExpanded: true,
-                  dropdownColor: AppColors.surfaceHigh,
-                  borderRadius: BorderRadius.circular(AppRadii.tile),
-                  icon: const Icon(
-                    Icons.expand_more_rounded,
-                    color: AppColors.textSecondary,
-                  ),
-                  decoration:
-                      const InputDecoration(labelText: 'Activity level'),
-                  items: _activityOptions.entries
-                      .map(
-                        (e) => DropdownMenuItem(
-                          value: e.key,
-                          child: Text(e.value, overflow: TextOverflow.ellipsis),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: _isGeneratingPlan
-                      ? null
-                      : (val) => setState(() => _selectedActivityLevel = val),
-                  validator: (v) =>
-                      v == null ? 'Select an activity level' : null,
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  value: _selectedGoal,
-                  isExpanded: true,
-                  dropdownColor: AppColors.surfaceHigh,
-                  borderRadius: BorderRadius.circular(AppRadii.tile),
-                  icon: const Icon(
-                    Icons.expand_more_rounded,
-                    color: AppColors.textSecondary,
-                  ),
-                  decoration: const InputDecoration(labelText: 'Goal'),
-                  items: _goalOptions.entries
-                      .map(
-                        (e) => DropdownMenuItem(
-                          value: e.key,
-                          child: Text(e.value),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: _isGeneratingPlan
-                      ? null
-                      : (val) {
-                          if (val != null) setState(() => _selectedGoal = val);
-                        },
                 ),
                 const SizedBox(height: 12),
                 TextFormField(
@@ -1175,31 +1120,480 @@ class _NutritionScreenState extends State<NutritionScreen>
                   textInputAction: TextInputAction.done,
                   decoration: const InputDecoration(
                     labelText: 'Diet preference (optional)',
-                    hintText: 'e.g. Vegetarian, halal, no dairy',
+                    hintText: 'e.g. Vegetarian, halal, high protein',
+                    prefixIcon: Icon(Icons.restaurant_menu_outlined, size: 20),
                   ),
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 12),
                 PrimaryButton(
-                  label:
-                      _plan == null ? 'Generate Plan' : 'Update Plan',
+                  label: _isGeneratingPlan
+                      ? 'Building your plan...'
+                      : 'Generate Nutrition Plan',
                   leadingIcon: Icons.auto_awesome_rounded,
                   isLoading: _isGeneratingPlan,
                   onPressed: _submitPlan,
                 ),
-                if (_plan != null) ...[
-                  const SizedBox(height: 8),
-                  TextButton(
-                    onPressed: _isGeneratingPlan
-                        ? null
-                        : () => setState(() => _isEditingPlan = false),
-                    child: const Text('Cancel'),
-                  ),
-                ],
               ],
             ),
           ),
         ),
+        const SizedBox(height: 24),
+        Column(
+          key: _savedNutritionPlanKey,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Saved Plan ($savedCount)',
+                    style: const TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                AppPill(
+                  label: '$badgeCount/5 used',
+                  color: badgeCount >= 5
+                      ? AppColors.warning
+                      : AppColors.textSecondary,
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (_isLoadingPlan && _plan == null)
+              const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(24),
+                  child: CircularProgressIndicator(),
+                ),
+              )
+            else if (_planLoadError != null && _plan == null)
+              AppCard(
+                padding: const EdgeInsets.all(16),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.error_outline_rounded,
+                      color: AppColors.danger,
+                      size: 22,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        _planLoadError!,
+                        style: const TextStyle(
+                          color: AppColors.textSecondary,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: _loadNutritionPlan,
+                      child: const Text('Retry'),
+                    ),
+                  ],
+                ),
+              )
+            else if (_plan == null)
+              AppCard(
+                padding: const EdgeInsets.all(18),
+                child: Text(
+                  activeWorkout != null
+                      ? 'No nutrition plan linked to "${activeWorkout.displayTitle}" yet. Build it above!'
+                      : 'No saved nutrition plan yet. Build your daily plan above!',
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    height: 1.4,
+                  ),
+                ),
+              )
+            else
+              _SavedNutritionPlanCard(
+                plan: _plan!,
+                goalLabel: _goalLongLabels[_plan!.goal] ?? _plan!.goal,
+                activityLabel: _activityLabels[_plan!.activityLevel] ??
+                    _plan!.activityLevel,
+                expanded: _planExpanded,
+                isBusy: _isDeletingPlan || _isGeneratingPlan,
+                onToggleExpand: () {
+                  HapticFeedback.selectionClick();
+                  setState(() => _planExpanded = !_planExpanded);
+                },
+                onDelete: _deleteNutritionPlan,
+              ),
+            if (_allPlans.any((p) => p.id != _plan?.id)) ...[
+              const SizedBox(height: 18),
+              const Text(
+                'Other Workout Nutrition Plans',
+                style: TextStyle(
+                  color: AppColors.textPrimary,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 8),
+              for (final other in _allPlans.where((p) => p.id != _plan?.id))
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: AppCard(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                    child: Row(
+                      children: [
+                        const IconBadge(
+                          icon: Icons.restaurant_menu_rounded,
+                          size: 36,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                other.workoutPlanTitle ?? 'Standalone plan',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: AppColors.textPrimary,
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              Text(
+                                '${other.calorieTarget} kcal · P ${other.proteinG}g · C ${other.carbsG}g · F ${other.fatG}g',
+                                style: const TextStyle(
+                                  color: AppColors.textMuted,
+                                  fontSize: 11.5,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ],
+        ),
       ],
+    );
+  }
+}
+
+class _PlanFieldLabel extends StatelessWidget {
+  final String text;
+  const _PlanFieldLabel(this.text);
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Text(
+        text,
+        style: const TextStyle(
+          color: AppColors.textSecondary,
+          fontSize: 12.5,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+}
+
+/// Equal-width icon + label selector pills matching ScheduleScreen._OptionRow.
+class _NutritionOptionRow extends StatelessWidget {
+  final List<String> keys;
+  final Map<String, String> labels;
+  final Map<String, IconData> icons;
+  final String selected;
+  final bool enabled;
+  final ValueChanged<String> onSelected;
+
+  const _NutritionOptionRow({
+    required this.keys,
+    required this.labels,
+    required this.icons,
+    required this.selected,
+    required this.enabled,
+    required this.onSelected,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        for (var i = 0; i < keys.length; i++) ...[
+          if (i > 0) const SizedBox(width: 8),
+          Expanded(
+            child: GestureDetector(
+              onTap: enabled
+                  ? () {
+                      HapticFeedback.selectionClick();
+                      onSelected(keys[i]);
+                    }
+                  : null,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                padding: const EdgeInsets.symmetric(vertical: 11),
+                decoration: BoxDecoration(
+                  color: keys[i] == selected
+                      ? AppColors.lime
+                      : AppColors.surfaceHigh,
+                  borderRadius: BorderRadius.circular(AppRadii.tile),
+                  border: Border.all(
+                    color: keys[i] == selected
+                        ? AppColors.lime
+                        : AppColors.border,
+                  ),
+                ),
+                child: Column(
+                  children: [
+                    Icon(
+                      icons[keys[i]],
+                      size: 19,
+                      color: keys[i] == selected
+                          ? AppColors.onLime
+                          : AppColors.textSecondary,
+                    ),
+                    const SizedBox(height: 4),
+                    FittedBox(
+                      child: Text(
+                        labels[keys[i]]!,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: keys[i] == selected
+                              ? AppColors.onLime
+                              : AppColors.textPrimary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _SavedNutritionPlanCard extends StatelessWidget {
+  final NutritionPlanResult plan;
+  final String goalLabel;
+  final String activityLabel;
+  final bool expanded;
+  final bool isBusy;
+  final VoidCallback onToggleExpand;
+  final VoidCallback onDelete;
+
+  const _SavedNutritionPlanCard({
+    required this.plan,
+    required this.goalLabel,
+    required this.activityLabel,
+    required this.expanded,
+    required this.isBusy,
+    required this.onToggleExpand,
+    required this.onDelete,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return AppCard(
+      highlight: true,
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: AppColors.lime,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: const Text(
+                  'ACTIVE',
+                  style: TextStyle(
+                    color: AppColors.onLime,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.4,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  '$goalLabel  ·  $activityLabel',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              IconButton(
+                onPressed: isBusy ? null : onDelete,
+                tooltip: 'Delete nutrition plan',
+                icon: const Icon(Icons.delete_outline_rounded, size: 20),
+                color: AppColors.danger,
+                visualDensity: VisualDensity.compact,
+              ),
+              IconButton(
+                onPressed: onToggleExpand,
+                tooltip: expanded ? 'Collapse plan' : 'Expand plan',
+                icon: Icon(
+                  expanded
+                      ? Icons.keyboard_arrow_up_rounded
+                      : Icons.keyboard_arrow_down_rounded,
+                ),
+                color: AppColors.textSecondary,
+                visualDensity: VisualDensity.compact,
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          InkWell(
+            onTap: onToggleExpand,
+            borderRadius: BorderRadius.circular(AppRadii.small),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${plan.calorieTarget} kcal / day',
+                  style: const TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  'BMR ${plan.bmr}  ·  TDEE ${plan.tdee}  ·  ${plan.meals.length} meal${plan.meals.length == 1 ? '' : 's'}'
+                  '${plan.workoutPlanTitle != null && plan.workoutPlanTitle!.trim().isNotEmpty ? '  ·  ${plan.workoutPlanTitle!.trim()}' : ''}'
+                  '${plan.dietPreference != null && plan.dietPreference!.trim().isNotEmpty ? '  ·  ${plan.dietPreference!.trim()}' : ''}',
+                  style: const TextStyle(
+                    color: AppColors.textMuted,
+                    fontSize: 12,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (expanded) ...[
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(
+                  child: StatTile(
+                    icon: Icons.fitness_center_rounded,
+                    label: 'Protein',
+                    value: '${plan.proteinG}',
+                    unit: 'g',
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: StatTile(
+                    icon: Icons.grain_rounded,
+                    label: 'Carbs',
+                    value: '${plan.carbsG}',
+                    unit: 'g',
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: StatTile(
+                    icon: Icons.water_drop_rounded,
+                    label: 'Fat',
+                    value: '${plan.fatG}',
+                    unit: 'g',
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFF0E252E),
+                borderRadius: BorderRadius.circular(AppRadii.tile),
+                border: Border.all(color: const Color(0xFF234D5E)),
+              ),
+              child: Text(
+                'Guidance: ${plan.disclaimer}',
+                style: const TextStyle(
+                  color: Color(0xFFB3DFEC),
+                  fontSize: 12,
+                  height: 1.35,
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            for (final meal in plan.meals) ...[
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceHigh,
+                  borderRadius: BorderRadius.circular(AppRadii.tile),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            meal.mealName,
+                            style: const TextStyle(
+                              color: AppColors.textPrimary,
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        AppPill(label: '${meal.calories} kcal'),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      meal.description,
+                      style: const TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 12.5,
+                        height: 1.35,
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    Text(
+                      'P ${meal.proteinG}g  ·  C ${meal.carbsG}g  ·  F ${meal.fatG}g',
+                      style: const TextStyle(
+                        color: Color(0xFF7EC6E6),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
+            ],
+          ],
+        ],
+      ),
     );
   }
 }
@@ -1208,11 +1602,13 @@ class _SummaryMetric extends StatelessWidget {
   final IconData icon;
   final String label;
   final String value;
+  final bool highlightValue;
 
   const _SummaryMetric({
     required this.icon,
     required this.label,
     required this.value,
+    this.highlightValue = false,
   });
 
   @override
@@ -1230,12 +1626,17 @@ class _SummaryMetric extends StatelessWidget {
             ),
           ),
         ),
-        Text(
-          value,
-          style: const TextStyle(
-            color: AppColors.textPrimary,
-            fontSize: 13.5,
-            fontWeight: FontWeight.w800,
+        Flexible(
+          child: Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.right,
+            style: TextStyle(
+              color: highlightValue ? AppColors.lime : AppColors.textPrimary,
+              fontSize: highlightValue ? 12 : 13.5,
+              fontWeight: FontWeight.w800,
+            ),
           ),
         ),
       ],

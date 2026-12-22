@@ -49,9 +49,37 @@ def run_migration() -> None:
     Base.metadata.create_all(
         bind=engine, tables=[NutritionPlan.__table__], checkfirst=True
     )
+    with engine.begin() as conn:
+        # Enforce at most 1 saved nutrition plan per user: keep only the newest row
+        # if duplicates exist before creating the unique index.
+        conn.execute(
+            text(
+                """
+                WITH ranked AS (
+                    SELECT id,
+                           ROW_NUMBER() OVER (
+                               PARTITION BY user_id
+                               ORDER BY created_at DESC, id DESC
+                           ) AS rn
+                    FROM nutrition_plans
+                )
+                DELETE FROM nutrition_plans np
+                USING ranked
+                WHERE np.id = ranked.id AND ranked.rn > 1;
+                """
+            )
+        )
+        conn.execute(
+            text(
+                """
+                CREATE UNIQUE INDEX IF NOT EXISTS uq_nutrition_plans_one_per_user
+                ON nutrition_plans (user_id);
+                """
+            )
+        )
     engine.dispose()
     print(
-        "Migration v5 complete: user_profiles columns and nutrition_plans table ensured."
+        "Migration v5 complete: user_profiles columns, nutrition_plans table, and 1-plan unique index ensured."
     )
 
 

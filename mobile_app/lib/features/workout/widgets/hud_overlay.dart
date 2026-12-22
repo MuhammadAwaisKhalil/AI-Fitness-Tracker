@@ -1,10 +1,13 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/ui_kit.dart';
 import '../../../core/utils/voice_coach.dart';
+import '../../../ml/gesture_service.dart';
 import '../../../ml/models/exercise_spec.dart';
 import '../../../ml/rep_counter.dart';
+import '../workout_state_machine.dart';
 
 /// Pieces of the in-workout heads-up display. They sit over the live camera,
 /// so every panel uses a dark translucent "glass" fill (no blur: blurring a
@@ -403,9 +406,10 @@ class FeedbackBanner extends StatelessWidget {
         decoration: BoxDecoration(
           color: bg,
           borderRadius: BorderRadius.circular(18),
-          boxShadow: [
-            BoxShadow(color: bg.withValues(alpha: 0.35), blurRadius: 18),
-          ],
+          border: Border.all(
+            color: Colors.white.withValues(alpha: 0.14),
+            width: 1,
+          ),
         ),
         child: Row(
           children: [
@@ -561,6 +565,257 @@ class FocusPill extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+// ── Workout FSM & Gesture Hold HUD ──────────────────────────────────────────
+
+/// High-contrast state pill (`READY` / `ACTIVE` / `PAUSED` / `COMPLETE`)
+/// driven solely by [ValueListenableBuilder] so the parent never rebuilds.
+class WorkoutStateBadge extends StatelessWidget {
+  final ValueListenable<WorkoutState> stateListenable;
+
+  const WorkoutStateBadge({
+    super.key,
+    required this.stateListenable,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<WorkoutState>(
+      valueListenable: stateListenable,
+      builder: (context, state, _) {
+        final (String label, Color color, IconData icon) = switch (state) {
+          WorkoutState.ready => ('READY', AppColors.info, Icons.hourglass_top_rounded),
+          WorkoutState.playing => ('ACTIVE', AppColors.lime, Icons.play_arrow_rounded),
+          WorkoutState.paused => ('PAUSED', AppColors.warning, Icons.pause_rounded),
+          WorkoutState.completed => ('COMPLETE', AppColors.lime, Icons.flag_rounded),
+        };
+        return GlassPanel(
+          radius: 999,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          borderColor: color.withValues(alpha: 0.55),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 14, color: color),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: TextStyle(
+                  color: color,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 1.1,
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Subtle border + pause notice shown when rep counting is paused.
+class PausedOverlayIndicator extends StatelessWidget {
+  final ValueListenable<WorkoutState> stateListenable;
+
+  const PausedOverlayIndicator({
+    super.key,
+    required this.stateListenable,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<WorkoutState>(
+      valueListenable: stateListenable,
+      builder: (context, state, _) {
+        if (state != WorkoutState.paused) {
+          return const SizedBox.shrink();
+        }
+        return IgnorePointer(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  border: Border.all(
+                    color: AppColors.warning.withValues(alpha: 0.45),
+                    width: 3,
+                  ),
+                ),
+              ),
+              Center(
+                child: GlassPanel(
+                  radius: 20,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+                  borderColor: AppColors.warning.withValues(alpha: 0.65),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.pause_circle_filled_rounded,
+                          color: AppColors.warning, size: 28),
+                      SizedBox(width: 12),
+                      Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'WORKOUT PAUSED',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: 1.0,
+                            ),
+                          ),
+                          SizedBox(height: 2),
+                          Text(
+                            'Rep counting paused • Hold 👍 to resume',
+                            style: TextStyle(
+                              color: Colors.white70,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Visible only while a valid gesture is held; fills 0–100% over 2.5 seconds.
+class GestureHoldProgressPill extends StatelessWidget {
+  final ValueListenable<GestureHoldState> holdListenable;
+
+  const GestureHoldProgressPill({
+    super.key,
+    required this.holdListenable,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<GestureHoldState>(
+      valueListenable: holdListenable,
+      builder: (context, hold, _) {
+        if (!hold.isHolding || hold.targetActionLabel == null) {
+          return const SizedBox.shrink();
+        }
+        return IgnorePointer(
+          child: GlassPanel(
+            radius: 18,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            borderColor: AppColors.lime.withValues(alpha: 0.6),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.pan_tool_alt_rounded,
+                            size: 16, color: AppColors.lime),
+                        const SizedBox(width: 8),
+                        Text(
+                          hold.targetActionLabel!,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
+                    Text(
+                      '${(hold.progress * 100).round()}%',
+                      style: const TextStyle(
+                        color: AppColors.lime,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: LinearProgressIndicator(
+                    value: hold.progress.clamp(0.0, 1.0),
+                    minHeight: 7,
+                    color: AppColors.lime,
+                    backgroundColor: Colors.white12,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Brief 1.5s confirmation pill shown when a gesture command fires.
+class GestureConfirmationToast extends StatelessWidget {
+  final ValueListenable<GestureHoldState> holdListenable;
+
+  const GestureConfirmationToast({
+    super.key,
+    required this.holdListenable,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<GestureHoldState>(
+      valueListenable: holdListenable,
+      builder: (context, hold, _) {
+        final label = hold.lastTriggeredLabel;
+        return IgnorePointer(
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 200),
+            child: label == null
+                ? const SizedBox.shrink()
+                : GlassPanel(
+                    key: ValueKey(label),
+                    radius: 999,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 18, vertical: 10),
+                    borderColor: AppColors.lime,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(Icons.check_circle_rounded,
+                            size: 16, color: AppColors.lime),
+                        const SizedBox(width: 8),
+                        Text(
+                          label,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+          ),
+        );
+      },
     );
   }
 }

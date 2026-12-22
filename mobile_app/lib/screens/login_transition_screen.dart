@@ -104,7 +104,7 @@ class _LoginTransitionScreenState extends State<LoginTransitionScreen> {
                               opacity: _animateToCorner ? 0.0 : 1.0,
                               duration: const Duration(milliseconds: 250),
                               child: const Text(
-                                'AI FITNESS COACH',
+                                'FITCHECK',
                                 style: TextStyle(
                                   color: AppColors.lime,
                                   fontSize: 14,

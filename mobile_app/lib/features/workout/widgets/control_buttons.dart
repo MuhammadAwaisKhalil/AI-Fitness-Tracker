@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -5,12 +6,15 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/ui_kit.dart';
 import '../../../ml/models/exercise_spec.dart';
 import '../../../ml/rep_counter.dart';
+import '../workout_state_machine.dart';
 import 'hud_overlay.dart';
 
-/// Bottom controls: reset, a large Finish set button and the motion
-/// capture toggle. Sized for thumbs (min 56 px) since users tap it mid-set.
+/// Bottom controls: play/pause, reset, Finish set, and motion capture toggle.
+/// Sized for thumbs (min 56 px) and synced with [WorkoutStateMachine].
 class WorkoutBottomBar extends StatelessWidget {
   final RepCounter counter;
+  final WorkoutStateMachine stateMachine;
+  final ValueListenable<int> repsListenable;
   final VoidCallback onReset;
   final VoidCallback onFinishSet;
   final bool mocapVisible;
@@ -19,6 +23,8 @@ class WorkoutBottomBar extends StatelessWidget {
   const WorkoutBottomBar({
     super.key,
     required this.counter,
+    required this.stateMachine,
+    required this.repsListenable,
     required this.onReset,
     required this.onFinishSet,
     required this.mocapVisible,
@@ -27,14 +33,36 @@ class WorkoutBottomBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final hasWork = counter.reps > 0;
     final unit = counter.spec.isHoldBased ? 's' : '';
     return Row(
       children: [
-        GlassIconButton(
-          icon: Icons.restart_alt_rounded,
-          tooltip: 'Reset set',
-          onPressed: hasWork ? onReset : null,
+        ValueListenableBuilder<WorkoutState>(
+          valueListenable: stateMachine.stateNotifier,
+          builder: (context, state, _) {
+            final isPlaying = state == WorkoutState.playing;
+            return GlassIconButton(
+              icon: isPlaying
+                  ? Icons.pause_rounded
+                  : Icons.play_arrow_rounded,
+              tooltip: isPlaying ? 'Pause workout' : 'Resume workout',
+              active: state == WorkoutState.paused,
+              onPressed: state == WorkoutState.completed
+                  ? null
+                  : () {
+                      HapticFeedback.selectionClick();
+                      stateMachine.togglePlayPause();
+                    },
+            );
+          },
+        ),
+        const SizedBox(width: 8),
+        ValueListenableBuilder<int>(
+          valueListenable: repsListenable,
+          builder: (context, reps, _) => GlassIconButton(
+            icon: Icons.restart_alt_rounded,
+            tooltip: 'Reset set',
+            onPressed: reps > 0 ? onReset : null,
+          ),
         ),
         const SizedBox(width: 10),
         Expanded(
@@ -66,24 +94,33 @@ class WorkoutBottomBar extends StatelessWidget {
                         fontWeight: FontWeight.w900,
                       ),
                     ),
-                    if (hasWork) ...[
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: AppColors.onLime.withValues(alpha: 0.15),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          '${counter.reps}$unit',
-                          style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w900,
-                          ),
-                        ),
-                      ),
-                    ],
+                    ValueListenableBuilder<int>(
+                      valueListenable: repsListenable,
+                      builder: (context, reps, _) {
+                        if (reps <= 0) return const SizedBox.shrink();
+                        return Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: AppColors.onLime.withValues(alpha: 0.15),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                '$reps$unit',
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
                   ],
                 ),
               ),
@@ -156,7 +193,7 @@ Future<void> showExercisePicker(
                 const Padding(
                   padding: EdgeInsets.only(top: 4),
                   child: Text(
-                    'Switching starts a new set. Finish this one first to save it.',
+                    'Your current progress will be saved automatically before switching.',
                     style: TextStyle(
                       color: AppColors.warning,
                       fontSize: 12.5,

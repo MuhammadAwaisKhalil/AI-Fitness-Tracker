@@ -36,6 +36,34 @@ class SkeletonPainter extends CustomPainter {
 
   Size _size = Size.zero;
 
+  static final Paint _shadowPaint = Paint()
+    ..color = Colors.black.withValues(alpha: 0.35)
+    ..style = PaintingStyle.stroke
+    ..strokeCap = StrokeCap.round;
+
+  static final Paint _bonePaint = Paint()
+    ..color = Colors.white.withValues(alpha: 0.85)
+    ..style = PaintingStyle.stroke
+    ..strokeCap = StrokeCap.round;
+
+  static final Paint _activePaint = Paint()
+    ..color = AppColors.lime
+    ..style = PaintingStyle.stroke
+    ..strokeCap = StrokeCap.round;
+
+  static final Paint _dotFillPaint = Paint()..color = Colors.white;
+  static final Paint _dotRingPaint = Paint()
+    ..color = Colors.black.withValues(alpha: 0.45)
+    ..style = PaintingStyle.stroke;
+
+  static final Paint _limeFillPaint = Paint()..color = AppColors.lime;
+  static final Paint _limeArcFillPaint = Paint()
+    ..color = AppColors.lime.withValues(alpha: 0.22);
+  static final Paint _limeArcStrokePaint = Paint()
+    ..color = AppColors.lime
+    ..style = PaintingStyle.stroke;
+  static final Paint _onLimeFillPaint = Paint()..color = AppColors.onLime;
+
   @override
   void paint(Canvas canvas, Size size) {
     _size = size;
@@ -44,26 +72,17 @@ class SkeletonPainter extends CustomPainter {
       for (final e in pose.points.entries) e.key: _map(e.value, size),
     };
     final scale = size.shortestSide / 360;
-    final chainSet = chain?.toSet() ?? const <String>{};
+    final c = chain;
+    final String? c0 = c != null && c.isNotEmpty ? c[0] : null;
+    final String? c1 = c != null && c.length > 1 ? c[1] : null;
+    final String? c2 = c != null && c.length > 2 ? c[2] : null;
 
-    bool inChain(String a, String b) =>
-        chainSet.contains(a) && chainSet.contains(b);
+    bool inChainList(String n) => n == c0 || n == c1 || n == c2;
+    bool inChain(String a, String b) => inChainList(a) && inChainList(b);
 
-    final shadow = Paint()
-      ..color = Colors.black.withValues(alpha: 0.35)
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round
-      ..strokeWidth = 7 * scale;
-    final bone = Paint()
-      ..color = Colors.white.withValues(alpha: 0.85)
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round
-      ..strokeWidth = 3.5 * scale;
-    final active = Paint()
-      ..color = AppColors.lime
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round
-      ..strokeWidth = 6 * scale;
+    final shadow = _shadowPaint..strokeWidth = 7 * scale;
+    final bone = _bonePaint..strokeWidth = 3.5 * scale;
+    final active = _activePaint..strokeWidth = 6 * scale;
 
     // Bones: dark halo first so they read on any background.
     for (final (a, b) in kPoseBones) {
@@ -87,25 +106,20 @@ class SkeletonPainter extends CustomPainter {
     }
 
     // Joints.
-    final dotFill = Paint()..color = Colors.white;
-    final dotRing = Paint()
-      ..color = Colors.black.withValues(alpha: 0.45)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2 * scale;
+    final dotFill = _dotFillPaint;
+    final dotRing = _dotRingPaint..strokeWidth = 2 * scale;
     for (final name in _jointNames) {
       final p = pts[name];
-      if (p == null || chainSet.contains(name)) continue;
+      if (p == null || inChainList(name)) continue;
       canvas.drawCircle(p, 4 * scale, dotFill);
       canvas.drawCircle(p, 4 * scale, dotRing);
     }
 
     // Measured joint chain: lime joints, angle arc and readout.
-    final c = chain;
-    if (c != null && c.length == 3) {
-      final a = pts[c[0]], v = pts[c[1]], e = pts[c[2]];
-      for (final p in [a, e]) {
-        if (p != null) canvas.drawCircle(p, 6 * scale, Paint()..color = AppColors.lime);
-      }
+    if (c0 != null && c1 != null && c2 != null) {
+      final a = pts[c0], v = pts[c1], e = pts[c2];
+      if (a != null) canvas.drawCircle(a, 6 * scale, _limeFillPaint);
+      if (e != null) canvas.drawCircle(e, 6 * scale, _limeFillPaint);
       if (a != null && v != null && e != null) {
         _drawAngle(canvas, a, v, e, scale);
       }
@@ -118,26 +132,17 @@ class SkeletonPainter extends CustomPainter {
     if (arc != null) {
       final (start, sweep) = arc;
       final rect = Rect.fromCircle(center: v, radius: r);
-      canvas.drawArc(
-        rect,
-        start,
-        sweep,
-        true,
-        Paint()..color = AppColors.lime.withValues(alpha: 0.22),
-      );
+      canvas.drawArc(rect, start, sweep, true, _limeArcFillPaint);
       canvas.drawArc(
         rect,
         start,
         sweep,
         false,
-        Paint()
-          ..color = AppColors.lime
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.5 * scale,
+        _limeArcStrokePaint..strokeWidth = 2.5 * scale,
       );
     }
-    canvas.drawCircle(v, 9 * scale, Paint()..color = AppColors.lime);
-    canvas.drawCircle(v, 4 * scale, Paint()..color = AppColors.onLime);
+    canvas.drawCircle(v, 9 * scale, _limeFillPaint);
+    canvas.drawCircle(v, 4 * scale, _onLimeFillPaint);
 
     final deg = angle;
     if (deg == null) return;
@@ -161,11 +166,20 @@ class SkeletonPainter extends CustomPainter {
     'right_knee', 'left_ankle', 'right_ankle',
   ];
 
+  static bool _sameChain(List<String>? a, List<String>? b) {
+    if (identical(a, b)) return true;
+    if (a == null || b == null || a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
   @override
   bool shouldRepaint(covariant SkeletonPainter old) =>
       !identical(old.pose, pose) ||
       old.mirror != mirror ||
       old.angle != angle ||
       old.visible != visible ||
-      old.chain?.join() != chain?.join();
+      !_sameChain(old.chain, chain);
 }

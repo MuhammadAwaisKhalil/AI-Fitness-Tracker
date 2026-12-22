@@ -94,9 +94,6 @@ class _MocapViewState extends State<MocapView> {
           radius: 1.1,
           colors: [Color(0xFF1B2210), Color(0xF20A0B0D)],
         ),
-        boxShadow: const [
-          BoxShadow(color: Colors.black54, blurRadius: 18, offset: Offset(0, 6)),
-        ],
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(expanded ? 25 : 19),

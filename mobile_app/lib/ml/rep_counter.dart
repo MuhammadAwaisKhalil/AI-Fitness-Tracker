@@ -107,8 +107,17 @@ class RepCounter {
   /// Time source; tests pass a fake clock.
   final DateTime Function() _clock;
 
-  RepCounter(this.spec, {double smoothing = 0.5, DateTime Function()? clock})
-      : alpha = smoothing,
+  /// User body weight in kg used for ACSM MET calorie estimation.
+  /// Defaults to 70.0 kg only when no profile weight has been saved yet.
+  double userWeightKg;
+
+  RepCounter(
+    this.spec, {
+    double smoothing = 0.5,
+    double userWeightKg = 70.0,
+    DateTime Function()? clock,
+  })  : alpha = smoothing,
+        userWeightKg = userWeightKg > 0 ? userWeightKg : 70.0,
         _clock = clock ?? DateTime.now {
     reset();
   }
@@ -151,11 +160,10 @@ class RepCounter {
 
   /// Calories burned estimation using ACSM MET formula:
   /// Calories = (MET * 3.5 * weightKg / 200) * (minutes)
-  /// Using standard reference weight 70 kg
   double get caloriesBurned {
     final double minutes = durationSeconds / 60.0;
     if (minutes <= 0) return 0.0;
-    return (spec.metValue * 3.5 * 70.0 / 200.0) * minutes;
+    return (spec.metValue * 3.5 * userWeightKg / 200.0) * minutes;
   }
 
   /// How far [a] is from the start position toward full range.
@@ -354,9 +362,10 @@ class RepCounter {
     if (spec.isHoldBased) {
       _updateHold(angles[s]!, warning != null, now);
     } else {
+      final legSpread = spec.requireLegSpread ? legSpreadCheck(joints) : null;
       final sides = spec.trackBothSides ? angles.keys : [s];
       for (final k in sides) {
-        _updateReps(k, angles[k]!, warning != null, now);
+        _updateReps(k, angles[k]!, warning != null, now, legSpread);
       }
       _syncStage();
     }
@@ -401,7 +410,13 @@ class RepCounter {
     _recalculateFormScore();
   }
 
-  void _updateReps(String k, double a, bool hasWarning, DateTime now) {
+  void _updateReps(
+    String k,
+    double a,
+    bool hasWarning,
+    DateTime now,
+    ({bool visible, bool wide})? legSpread,
+  ) {
     final t = _track[k]!;
     final d = _depth(a);
     if (hasWarning) t.hadWarning = true;
@@ -419,14 +434,22 @@ class RepCounter {
           t.peak = d;
           t.hadWarning = hasWarning;
           t.start = now;
+          t.sawLegs = legSpread?.visible ?? false;
+          t.legSpreadMet = legSpread?.wide ?? false;
         }
       case 'moving':
         if (d > t.peak) t.peak = d;
+        if (legSpread != null && legSpread.visible) {
+          t.sawLegs = true;
+          if (legSpread.wide) t.legSpreadMet = true;
+        }
         if (d <= _topZone) {
           _finishRep(k, t, now);
           t.stage = 'top';
         } else if (t.peak >= _fullDepth && !hasWarning && k == side) {
-          feedback = spec.depthMsg;
+          feedback = (spec.requireLegSpread && !t.legSpreadMet)
+              ? spec.legSpreadMsg
+              : spec.depthMsg;
         }
     }
   }
@@ -436,6 +459,20 @@ class RepCounter {
     if (tooFast) return; // jitter around the start position, not a rep
     final full = t.peak >= _fullDepth;
     if (!full && t.peak < _partialDepth) return; // barely moved
+
+    if (full && spec.requireLegSpread) {
+      if (!t.sawLegs) {
+        feedback = 'Step back so your legs and feet are visible';
+        return;
+      }
+      if (!t.legSpreadMet) {
+        partialReps += 1;
+        feedback = '${spec.legSpreadMsg}. That one didn\'t count';
+        VoiceCoach.instance.onPartialRep(spec.legSpreadMsg);
+        _recalculateFormScore();
+        return;
+      }
+    }
 
     // The other arm/leg finishing at the same moment is the same rep.
     final paired = !spec.countEachSide &&
@@ -470,12 +507,16 @@ class _SideRep {
   double peak = 0;
   bool hadWarning = false;
   DateTime? start;
+  bool sawLegs = false;
+  bool legSpreadMet = false;
 
   void reset() {
     stage = 'waiting';
     peak = 0;
     hadWarning = false;
     start = null;
+    sawLegs = false;
+    legSpreadMet = false;
   }
 
   /// Drops an unfinished rep (tracking lost or wrong position).

@@ -36,7 +36,7 @@ class PoseService {
 
   /// Mapping from ML Kit PoseLandmarkType to lower snake_case landmark names
   /// matching MediaPipe Python PoseLandmark enum strings.
-  static const Map<PoseLandmarkType, String> _landmarkMapping = {
+  static const Map<PoseLandmarkType, String> landmarkMapping = {
     PoseLandmarkType.nose: 'nose',
     PoseLandmarkType.leftEyeInner: 'left_eye_inner',
     PoseLandmarkType.leftEye: 'left_eye',
@@ -85,13 +85,13 @@ class PoseService {
       for (final entry in pose.landmarks.entries) {
         final landmarkType = entry.key;
         final landmark = entry.value;
-        final jointName = _landmarkMapping[landmarkType];
+        final jointName = landmarkMapping[landmarkType];
 
         if (jointName != null) {
           mappedJoints[jointName] = {
             'x': landmark.x.toInt(),
             'y': landmark.y.toInt(),
-            'visibility': double.parse(landmark.likelihood.toStringAsFixed(3)),
+            'visibility': (landmark.likelihood * 1000.0).roundToDouble() / 1000.0,
           };
         }
       }
@@ -116,7 +116,7 @@ class PoseService {
         mappedJoints['chest'] = {
           'x': ((lsX + rsX) / 2).toInt(),
           'y': ((lsY + rsY) / 2).toInt(),
-          'visibility': double.parse(chestVis.toStringAsFixed(3)),
+          'visibility': (chestVis * 1000.0).roundToDouble() / 1000.0,
         };
       }
     }

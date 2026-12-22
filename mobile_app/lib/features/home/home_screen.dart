@@ -28,20 +28,19 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  /// Sessions per week that count as 100 % on the progress ring.
-  static const int _weeklyGoal = 5;
-
   ExerciseCategory? _filterCategory; // null = All
   int _totalReps = 0;
   double _totalCalories = 0.0;
   double _avgForm = 0.0;
   List<WorkoutSession> _sessions = const [];
+  WeeklyGoalSummary _weeklySummary = const WeeklyGoalSummary.empty();
 
   @override
   void initState() {
     super.initState();
     _loadStats();
     LocalDatabase.instance.revision.addListener(_loadStats);
+    PlanStore.instance.revision.addListener(_recomputeWeeklySummary);
     // Home is rebuilt after every sign-in, so this loads the signed-in
     // user's saved plans from the server.
     // It also pulls saved workouts so today's progress survives restarts.
@@ -62,7 +61,17 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     LocalDatabase.instance.revision.removeListener(_loadStats);
+    PlanStore.instance.revision.removeListener(_recomputeWeeklySummary);
     super.dispose();
+  }
+
+  void _recomputeWeeklySummary() {
+    final summary = PlanStore.instance.weeklyGoalFor(_weekStart, _sessions);
+    if (mounted) {
+      setState(() => _weeklySummary = summary);
+    } else {
+      _weeklySummary = summary;
+    }
   }
 
   Future<void> _loadStats() async {
@@ -70,6 +79,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final cals = await LocalDatabase.instance.getTotalCaloriesBurned();
     final form = await LocalDatabase.instance.getAverageFormScore();
     final sessions = await LocalDatabase.instance.getSessions();
+    final summary = PlanStore.instance.weeklyGoalFor(_weekStart, sessions);
 
     if (mounted) {
       setState(() {
@@ -77,6 +87,7 @@ class _HomeScreenState extends State<HomeScreen> {
         _totalCalories = cals;
         _avgForm = form;
         _sessions = sessions;
+        _weeklySummary = summary;
       });
     }
   }
@@ -283,15 +294,28 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildWeeklyProgress() {
-    final week = _thisWeek;
-    final done = week.length;
-    final progress = (done / _weeklyGoal).clamp(0.0, 1.0);
-    final minutes =
-        week.fold<int>(0, (sum, s) => sum + s.durationSeconds) ~/ 60;
-    final kcal = week.fold<double>(0, (sum, s) => sum + s.caloriesBurned);
+    final summary = _weeklySummary;
+    final progress = summary.progress;
+    final minutes = summary.totalMinutes;
+    final kcal = summary.totalKcal;
+    final extraPct = (summary.extraBonus * 100).round();
     final active = _activeDays;
     final todayIndex = DateTime.now().weekday - 1;
     const labels = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+
+    final String statusText;
+    if (progress >= 1.0 && summary.plannedDaysCount > 0) {
+      statusText = 'Weekly goal smashed. Keep the momentum!';
+    } else if (summary.plannedDaysCount > 0) {
+      statusText =
+          '${summary.completedDaysCount} of ${summary.plannedDaysCount} plan days complete'
+          '${extraPct > 0 ? ' (+$extraPct% extra)' : ''}';
+    } else if (summary.totalSessionsCount > 0) {
+      statusText =
+          '${summary.totalSessionsCount} workout${summary.totalSessionsCount == 1 ? '' : 's'} logged this week. Add a plan for daily targets!';
+    } else {
+      statusText = 'Get started with your fitness journey!';
+    }
 
     return AppCard(
       highlight: true,
@@ -328,9 +352,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      done >= _weeklyGoal
-                          ? 'Weekly goal smashed. Keep the momentum!'
-                          : '${_weeklyGoal - done} more session${_weeklyGoal - done == 1 ? '' : 's'} to hit your goal',
+                      statusText,
                       style: const TextStyle(
                         color: AppColors.textSecondary,
                         fontSize: 13,
@@ -348,6 +370,12 @@ class _HomeScreenState extends State<HomeScreen> {
                           icon: Icons.local_fire_department_rounded,
                           label: '${kcal.toStringAsFixed(0)} kcal',
                         ),
+                        if (extraPct > 0)
+                          AppPill(
+                            icon: Icons.add_circle_outline_rounded,
+                            label: '+$extraPct% extra',
+                            color: AppColors.lime,
+                          ),
                       ],
                     ),
                   ],
@@ -371,7 +399,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ),
                     Text(
-                      '$done/$_weeklyGoal done',
+                      '${summary.completedDaysCount}/${summary.plannedDaysCount} days',
                       style: const TextStyle(
                         color: AppColors.textSecondary,
                         fontSize: 10.5,
@@ -384,47 +412,52 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           const SizedBox(height: 18),
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: List.generate(7, (i) {
               final isActive = active.contains(i);
               final isToday = i == todayIndex;
               final day = _weekStart.add(Duration(days: i));
-              return InkWell(
-                onTap: () => _openWeek(day),
-                borderRadius: BorderRadius.circular(AppRadii.small),
-                child: Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
-                  child: Column(
-                    children: [
-                      Text(
-                        labels[i],
-                        style: TextStyle(
-                          color: isToday
-                              ? AppColors.textPrimary
-                              : AppColors.textMuted,
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
+              return Expanded(
+                child: InkWell(
+                  onTap: () => _openWeek(day),
+                  borderRadius: BorderRadius.circular(AppRadii.small),
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+                    child: Column(
+                      children: [
+                        Text(
+                          labels[i],
+                          style: TextStyle(
+                            color: isToday
+                                ? AppColors.textPrimary
+                                : AppColors.textMuted,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 6),
-                      Container(
-                        width: 34,
-                        height: 34,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color:
-                              isActive ? AppColors.lime : AppColors.surfaceHigh,
-                          border: isToday && !isActive
-                              ? Border.all(color: AppColors.lime, width: 1.5)
-                              : null,
+                        const SizedBox(height: 6),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Container(
+                            width: 32,
+                            height: 32,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: isActive
+                                  ? AppColors.lime
+                                  : AppColors.surfaceHigh,
+                              border: isToday && !isActive
+                                  ? Border.all(color: AppColors.lime, width: 1.5)
+                                  : null,
+                            ),
+                            child: isActive
+                                ? const Icon(Icons.check_rounded,
+                                    size: 18, color: AppColors.onLime)
+                                : null,
+                          ),
                         ),
-                        child: isActive
-                            ? const Icon(Icons.check_rounded,
-                                size: 18, color: AppColors.onLime)
-                            : null,
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               );

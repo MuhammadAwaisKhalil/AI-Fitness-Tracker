@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import 'core/services/notification_service.dart';
+import 'core/storage/local_database.dart';
+import 'core/storage/plan_store.dart';
 import 'core/theme/app_theme.dart';
 import 'features/auth/screens/auth_screen.dart';
 import 'features/auth/services/auth_service.dart';
@@ -26,6 +29,7 @@ void main() async {
 
   // Initialize auth service (checks for existing session)
   await AuthService.instance.init();
+  await NotificationService.instance.init();
 
   runApp(const AiFitnessTrackerApp());
 }
@@ -38,7 +42,7 @@ class AiFitnessTrackerApp extends StatelessWidget {
     return ChangeNotifierProvider(
       create: (_) => ChatProvider(),
       child: MaterialApp(
-        title: 'AI Fitness Tracker',
+        title: 'FitCheck',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.dark,
         builder: (context, child) {
@@ -83,7 +87,7 @@ class MainShell extends StatefulWidget {
   State<MainShell> createState() => _MainShellState();
 }
 
-class _MainShellState extends State<MainShell> {
+class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   int _currentIndex = 0;
 
   static const int _chatTabIndex = 4;
@@ -95,6 +99,50 @@ class _MainShellState extends State<MainShell> {
     _NavItem(Icons.calendar_month_rounded, 'Plan'),
     _NavItem(Icons.auto_awesome_rounded, 'Coach'),
   ];
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    NotificationService.instance.pendingRoutePayload
+        .addListener(_onNotificationTap);
+    LocalDatabase.instance.revision.addListener(_rescheduleNotifications);
+    PlanStore.instance.revision.addListener(_rescheduleNotifications);
+    _onNotificationTap();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    NotificationService.instance.pendingRoutePayload
+        .removeListener(_onNotificationTap);
+    LocalDatabase.instance.revision.removeListener(_rescheduleNotifications);
+    PlanStore.instance.revision.removeListener(_rescheduleNotifications);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      NotificationService.instance.rescheduleAll();
+    }
+  }
+
+  void _rescheduleNotifications() {
+    NotificationService.instance.rescheduleAll();
+  }
+
+  void _onNotificationTap() {
+    final payload = NotificationService.instance.pendingRoutePayload.value;
+    if (payload == null) return;
+    NotificationService.instance.pendingRoutePayload.value = null;
+    if (!mounted) return;
+    if (payload == 'plan') {
+      _selectTab(3);
+    } else if (payload == 'progress') {
+      _selectTab(1);
+    }
+  }
 
   Widget _buildScreen(int index) {
     switch (index) {

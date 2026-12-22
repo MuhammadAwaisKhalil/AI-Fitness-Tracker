@@ -90,10 +90,10 @@ class AuthService {
         Uri.parse(ApiConfig.signupUrl),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({
-          'email': email,
+          'email': email.trim(),
           'password': password,
         }),
-      ).timeout(const Duration(seconds: 15));
+      ).timeout(const Duration(seconds: 30));
 
       final data = jsonDecode(response.body);
 
@@ -108,7 +108,7 @@ class AuthService {
       } else {
         return AuthResult(
           success: false,
-          error: data['detail'] ?? 'Signup failed.',
+          error: _extractError(data['detail'], 'Signup failed.'),
         );
       }
     } on TimeoutException {
@@ -135,10 +135,10 @@ class AuthService {
         Uri.parse(ApiConfig.loginUrl),
         headers: {'Content-Type': 'application/x-www-form-urlencoded'},
         body: {
-          'username': email,  // OAuth2 form uses 'username' field
+          'username': email.trim(),  // OAuth2 form uses 'username' field
           'password': password,
         },
-      ).timeout(const Duration(seconds: 15));
+      ).timeout(const Duration(seconds: 30));
 
       final data = jsonDecode(response.body);
 
@@ -153,7 +153,7 @@ class AuthService {
       } else {
         return AuthResult(
           success: false,
-          error: data['detail'] ?? 'Login failed.',
+          error: _extractError(data['detail'], 'Login failed.'),
         );
       }
     } on TimeoutException {
@@ -201,7 +201,7 @@ class AuthService {
         Uri.parse(ApiConfig.googleLoginUrl),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({'id_token': idToken}),
-      ).timeout(const Duration(seconds: 15));
+      ).timeout(const Duration(seconds: 30));
 
       final data = jsonDecode(response.body);
 
@@ -216,7 +216,7 @@ class AuthService {
       } else {
         return AuthResult(
           success: false,
-          error: data['detail'] ?? 'Google authentication failed.',
+          error: _extractError(data['detail'], 'Google authentication failed.'),
         );
       }
     } catch (e) {
@@ -240,6 +240,18 @@ class AuthService {
   }
 
   // ─── Private Helpers ─────────────────────────────────────────────────────
+
+  String _extractError(dynamic detail, String fallback) {
+    if (detail is String && detail.isNotEmpty) return detail;
+    if (detail is List && detail.isNotEmpty) {
+      final messages = detail
+          .map((e) => e is Map && e['msg'] != null ? e['msg'].toString() : e.toString())
+          .where((s) => s.isNotEmpty)
+          .toList();
+      if (messages.isNotEmpty) return messages.join('; ');
+    }
+    return fallback;
+  }
 
   Future<void> _handleSuccessResponse(Map<String, dynamic> data) async {
     _currentToken = data['access_token'];

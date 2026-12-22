@@ -1,5 +1,8 @@
 import 'dart:math' as math;
 import 'package:flutter/painting.dart';
+import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart';
+
+import '../../ml/pose_service.dart';
 
 /// A smoothed pose in normalised coordinates: (0,0) is the top-left of the
 /// upright, un-mirrored camera frame and (1,1) the bottom-right. Painters map
@@ -30,6 +33,11 @@ class PoseSmoother {
   final double minVisibility;
   final Duration hold;
 
+  static const double _stationaryDeadband = 0.0025;
+  static const double _stationaryAlpha = 0.35;
+  static const double _leadFactor = 0.35;
+  static const double _maxLead = 0.025;
+
   PoseSmoother({
     this.minVisibility = 0.5,
     this.hold = const Duration(milliseconds: 350),
@@ -39,6 +47,34 @@ class PoseSmoother {
   double _aspect = 0.75;
 
   void reset() => _tracks.clear();
+
+  /// Sub-pixel visual smoothing directly from ML Kit's [Pose], avoiding the
+  /// integer pixel truncation used in `PoseResult.joints`.
+  PoseView updateFromPose(Pose pose, Size uprightSize) {
+    if (uprightSize.width <= 0 || uprightSize.height <= 0) {
+      return PoseView.empty;
+    }
+    _aspect = uprightSize.width / uprightSize.height;
+    final now = DateTime.now();
+
+    for (final entry in pose.landmarks.entries) {
+      final name = PoseService.landmarkMapping[entry.key];
+      if (name == null) continue;
+      final lm = entry.value;
+      _updatePoint(
+        name,
+        lm.likelihood,
+        Offset(lm.x / uprightSize.width, lm.y / uprightSize.height),
+        now,
+      );
+    }
+
+    _tracks.removeWhere((_, t) => now.difference(t.seen) > hold);
+    return PoseView(
+      {for (final e in _tracks.entries) e.key: e.value.pos},
+      _aspect,
+    );
+  }
 
   /// [joints] are ML Kit joints in pixels of the upright frame of size
   /// [uprightSize] (see `uprightImageSize`).
@@ -52,21 +88,15 @@ class PoseSmoother {
     joints.forEach((name, raw) {
       if (raw is! Map) return;
       final vis = (raw['visibility'] as num?)?.toDouble() ?? 0;
-      if (vis < minVisibility) return;
-      final p = Offset(
-        (raw['x'] as num).toDouble() / uprightSize.width,
-        (raw['y'] as num).toDouble() / uprightSize.height,
+      _updatePoint(
+        name,
+        vis,
+        Offset(
+          (raw['x'] as num).toDouble() / uprightSize.width,
+          (raw['y'] as num).toDouble() / uprightSize.height,
+        ),
+        now,
       );
-      final t = _tracks[name];
-      if (t == null || now.difference(t.seen) > hold) {
-        _tracks[name] = _Track(p, now);
-      } else {
-        final dist = (p - t.pos).distance;
-        // ~0.35 when still, up to 0.9 for fast moves (in frame units).
-        final a = (0.35 + dist * 9).clamp(0.35, 0.9);
-        t.pos = Offset.lerp(t.pos, p, a)!;
-        t.seen = now;
-      }
     });
 
     _tracks.removeWhere((_, t) => now.difference(t.seen) > hold);
@@ -75,12 +105,39 @@ class PoseSmoother {
       _aspect,
     );
   }
+
+  void _updatePoint(String name, double vis, Offset p, DateTime now) {
+    if (vis < minVisibility) return;
+    final t = _tracks[name];
+    if (t == null || now.difference(t.seen) > hold) {
+      _tracks[name] = _Track(p, p, now);
+      return;
+    }
+
+    final delta = p - t.rawPos;
+    final dist = delta.distance;
+    if (dist < _stationaryDeadband) {
+      t.pos = Offset.lerp(t.pos, p, _stationaryAlpha)!;
+    } else {
+      final a = (0.88 + dist * 6.0).clamp(0.88, 1.0);
+      final base = Offset.lerp(t.pos, p, a)!;
+      final leadLen = math.min(dist * _leadFactor, _maxLead);
+      final lead = delta * (leadLen / dist);
+      t.pos = Offset(
+        (base.dx + lead.dx).clamp(0.0, 1.0),
+        (base.dy + lead.dy).clamp(0.0, 1.0),
+      );
+    }
+    t.rawPos = p;
+    t.seen = now;
+  }
 }
 
 class _Track {
+  Offset rawPos;
   Offset pos;
   DateTime seen;
-  _Track(this.pos, this.seen);
+  _Track(this.rawPos, this.pos, this.seen);
 }
 
 /// Size of the frame in the orientation ML Kit reports joints in. On Android
@@ -131,6 +188,9 @@ const List<(String, String)> kPoseBones = [
   return (s, sweep);
 }
 
+final Map<(int, int, int), TextPainter> _angleLabelCache = {};
+final Paint _angleLabelFillPaint = Paint();
+
 /// Paints an angle readout pill outside the joint angle at [v] (away from
 /// both limbs), kept fully inside [bounds].
 void paintAngleLabel(
@@ -149,17 +209,22 @@ void paintAngleLabel(
       (e - v) / math.max((e - v).distance, 1);
   final dir =
       bis.distance < 1e-3 ? const Offset(1, 0) : -bis / bis.distance;
-  final tp = TextPainter(
-    text: TextSpan(
-      text: '${degrees.round()}°',
-      style: TextStyle(
-        color: textColor,
-        fontSize: fontSize,
-        fontWeight: FontWeight.w900,
+  final degInt = degrees.round();
+  final key = (degInt, (fontSize * 10).round(), textColor.toARGB32());
+  final tp = _angleLabelCache.putIfAbsent(key, () {
+    if (_angleLabelCache.length > 400) _angleLabelCache.clear();
+    return TextPainter(
+      text: TextSpan(
+        text: '$degInt°',
+        style: TextStyle(
+          color: textColor,
+          fontSize: fontSize,
+          fontWeight: FontWeight.w900,
+        ),
       ),
-    ),
-    textDirection: TextDirection.ltr,
-  )..layout();
+      textDirection: TextDirection.ltr,
+    )..layout();
+  });
   final w = tp.width + fontSize, h = tp.height + fontSize * 0.45;
   Offset fit(Offset c) => Offset(
         c.dx.clamp(bounds.left + w / 2 + 4, bounds.right - w / 2 - 4),
@@ -177,7 +242,7 @@ void paintAngleLabel(
   final box = Rect.fromCenter(center: c, width: w, height: h);
   canvas.drawRRect(
     RRect.fromRectAndRadius(box, Radius.circular(h / 2)),
-    Paint()..color = fill,
+    _angleLabelFillPaint..color = fill,
   );
   tp.paint(canvas, box.center - Offset(tp.width / 2, tp.height / 2));
 }
