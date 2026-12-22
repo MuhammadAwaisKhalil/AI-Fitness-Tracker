@@ -457,35 +457,47 @@ class _NutritionScreenState extends State<NutritionScreen>
           tabs: const [
             Tab(
               height: 42,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.restaurant_rounded, size: 17),
-                  SizedBox(width: 6),
-                  Text('Food'),
-                ],
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.restaurant_rounded, size: 17),
+                    SizedBox(width: 6),
+                    Text('Food'),
+                  ],
+                ),
               ),
             ),
             Tab(
               height: 42,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.local_drink_rounded, size: 17),
-                  SizedBox(width: 6),
-                  Text('Drinks'),
-                ],
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.local_drink_rounded, size: 17),
+                    SizedBox(width: 6),
+                    Text('Drinks'),
+                  ],
+                ),
               ),
             ),
             Tab(
               height: 42,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.auto_awesome_rounded, size: 17),
-                  SizedBox(width: 6),
-                  Text('Plan'),
-                ],
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.auto_awesome_rounded, size: 17),
+                    SizedBox(width: 6),
+                    Text('Plan'),
+                  ],
+                ),
               ),
             ),
           ],

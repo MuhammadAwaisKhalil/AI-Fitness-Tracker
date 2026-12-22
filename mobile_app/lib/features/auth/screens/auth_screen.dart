@@ -349,9 +349,12 @@ class _AuthScreenState extends State<AuthScreen>
                     Icon(Icons.lock_outline_rounded,
                         size: 13, color: AppColors.textMuted),
                     SizedBox(width: 6),
-                    Text(
-                      'Your session is stored securely on this device',
-                      style: TextStyle(color: AppColors.textMuted, fontSize: 11.5),
+                    Flexible(
+                      child: Text(
+                        'Your session is stored securely on this device',
+                        style:
+                            TextStyle(color: AppColors.textMuted, fontSize: 11.5),
+                      ),
                     ),
                   ],
                 ),
